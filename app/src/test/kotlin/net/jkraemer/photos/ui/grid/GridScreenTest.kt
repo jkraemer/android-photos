@@ -1,13 +1,17 @@
 package net.jkraemer.photos.ui.grid
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -295,5 +299,73 @@ class GridScreenTest {
         anchor = GridAnchor(itemId = MediaId.Local(20), pinnedToBottom = false)
         compose.waitForIdle()
         compose.onNodeWithTag("cell-20").assertIsDisplayed()
+    }
+
+    private val top = GridAnchor(itemId = null, pinnedToBottom = false)
+
+    /** A 300 dp block above the cells, the way the album shows its cover. */
+    private val hero: @Composable () -> Unit = { Box(Modifier.fillMaxWidth().height(300.dp).testTag("hero")) }
+
+    private fun topOf(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
+
+    private fun bottomOf(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().let { it.positionInRoot.y + it.size.height }
+
+    @Test fun `header sits above the cells and anchors ignore it`() {
+        var anchor by mutableStateOf(top)
+        var level by mutableStateOf(ZoomLevel.LARGE)
+        val reports = mutableListOf<GridAnchor>()
+        compose.setContent {
+            GridScreen(
+                daily(100), level, labels, anchor,
+                onAnchorChange = { reports += it }, onLevelChange = { level = it }, onOpen = {}, header = hero,
+            )
+        }
+        awaitGrid()
+        awaitTag("hero")
+        compose.waitForIdle()
+        assertEquals(topOf("grid"), topOf("hero"), 0.5f)
+
+        // The report names the newest fully visible cell, not its neighbour.
+        val gridBottom = bottomOf("grid")
+        val newestFullyVisible = (1..100).last { id ->
+            compose.onAllNodes(hasTestTag("cell-$id")).fetchSemanticsNodes().isNotEmpty() && bottomOf("cell-$id") <= gridBottom
+        }
+        assertEquals(MediaId.Local(newestFullyVisible.toLong()), reports.last().itemId)
+
+        // Closing the detail view on item 20 brings it back on screen.
+        anchor = GridAnchor(MediaId.Local(20), pinnedToBottom = false)
+        compose.waitForIdle()
+        compose.onNodeWithTag("cell-20").assertIsDisplayed()
+
+        // Item 25 ends its row at MEDIUM, so its neighbour 26 would land a row lower.
+        val focus = centreOf("cell-25")
+        compose.onNodeWithTag("grid").performTouchInput {
+            pinch(
+                start0 = focus - Offset(0f, 150f), end0 = focus - Offset(0f, 40f),
+                start1 = focus + Offset(0f, 150f), end1 = focus + Offset(0f, 40f),
+                durationMillis = 400,
+            )
+        }
+        compose.waitForIdle()
+        assertEquals(ZoomLevel.MEDIUM, level)
+        compose.waitForIdle()
+        val pinchedTop = topOf("cell-25")
+        val pinchedBottom = bottomOf("cell-25")
+        assertTrue("cell 25 at $pinchedTop..$pinchedBottom, finger at ${focus.y}", focus.y in pinchedTop..pinchedBottom)
+    }
+
+    @Test fun `a short list with a header stays at the top when the list grows`() {
+        var items by mutableStateOf(daily(4))
+        compose.setContent {
+            GridScreen(items, ZoomLevel.LARGE, labels, top, onAnchorChange = {}, onLevelChange = {}, onOpen = {}, header = hero)
+        }
+        awaitGrid()
+        awaitTag("hero")
+        // Stored items first, then the server's longer list.
+        items = daily(60)
+        awaitTag("cell-10")
+        compose.waitForIdle()
+        compose.onNodeWithTag("hero").assertIsDisplayed()
+        assertEquals(topOf("grid"), topOf("hero"), 0.5f)
     }
 }
