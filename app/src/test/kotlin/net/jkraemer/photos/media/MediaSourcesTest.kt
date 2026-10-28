@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import java.time.Instant
+import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
@@ -79,5 +80,12 @@ class MediaSourcesTest {
     @Test fun `a screen-sized thumbnail of a server-only item is the preview`() {
         assertEquals("https://immich.areca.cx/api/assets/abc/thumbnail?size=preview", sources.thumbnail(remoteVideo, 2944))
         assertEquals(MediaThumbnail(Uri.parse("content://media/external/images/media/5"), 2944), sources.thumbnail(local, 2944))
+    }
+
+    @Test fun `an album card shows its cover's preview, nothing without a cover or a server`() {
+        val album = ImmichAlbum("a1", "Baabe 2026", assetCount = 29, newestAt = at, coverAssetId = "abc")
+        assertEquals("https://immich.areca.cx/api/assets/abc/thumbnail?size=preview", sources.albumCover(album))
+        assertNull(sources.albumCover(album.copy(coverAssetId = null)))
+        assertNull(MediaSources(null).albumCover(album))
     }
 }

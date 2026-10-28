@@ -8,23 +8,31 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import net.jkraemer.photos.immich.AlbumRepository
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
+import net.jkraemer.photos.immich.MediaStoreLocalFiles
 import net.jkraemer.photos.media.ApiKeyInterceptor
 import net.jkraemer.photos.media.MediaSources
 import okhttp3.OkHttpClient
 
 /**
- * Holds what must exist once per process: the HTTP client every server
- * request shares, and the video cache, which Media3 allows only one instance
- * of per directory. Activities come and go with every rotation.
+ * Holds what must exist once per process: the Immich connection, the HTTP
+ * client every server request shares, and the video cache, which Media3
+ * allows only one instance of per directory. Activities come and go with
+ * every rotation.
  */
 class PhotosApplication : Application() {
-    /** The stored Immich connection, null until one is set up. */
-    val connection: ImmichConnection? by lazy { ConnectionStore(noBackupFilesDir).load() }
+    val connectionStore by lazy { ConnectionStore(noBackupFilesDir) }
 
-    val http: OkHttpClient by lazy { OkHttpClient.Builder().addNetworkInterceptor(ApiKeyInterceptor { connection }).build() }
+    /** The Immich connection in use, null while none is set up; the connection form changes it. */
+    val connection: MutableStateFlow<ImmichConnection?> by lazy { MutableStateFlow(connectionStore.load()) }
+
+    val http: OkHttpClient by lazy {
+        OkHttpClient.Builder().addNetworkInterceptor(ApiKeyInterceptor { connection.value }).build()
+    }
 
     // Opens its directory only when the first server video plays.
     private val cachedVideoData by lazy {
@@ -36,15 +44,18 @@ class PhotosApplication : Application() {
         CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(OkHttpDataSource.Factory(http))
     }
 
-    /** The client for the stored connection, null without one. */
-    val immichClient: ImmichClient? by lazy { connection?.let { stored -> ImmichClient(http) { stored } } }
+    /** Talks to whichever server [connection] holds; checking a new connection needs none stored. */
+    val immichClient: ImmichClient by lazy { ImmichClient(http) { connection.value } }
 
-    val mediaSources: MediaSources by lazy {
-        MediaSources(
-            immichClient,
-            DataSource.Factory { cachedVideoData.createDataSource() },
-        )
+    val albumRepository: AlbumRepository by lazy {
+        AlbumRepository(immichClient, MediaStoreLocalFiles(contentResolver), File(filesDir, "immich"))
     }
+
+    /** Where items load from while [current] is the connection: without one, server-only items load nothing. */
+    fun mediaSources(current: ImmichConnection?) = MediaSources(
+        immichClient.takeIf { current != null },
+        DataSource.Factory { cachedVideoData.createDataSource() },
+    )
 
     companion object {
         /** Images get 1.5 GiB of the cache, videos the remaining 0.5 GiB of 2 GiB. */

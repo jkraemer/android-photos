@@ -1,6 +1,7 @@
 package net.jkraemer.photos.media
 
 import java.io.IOException
+import java.time.format.DateTimeParseException
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.ImmichAssetDetails
 import net.jkraemer.photos.core.MediaId
@@ -8,6 +9,7 @@ import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaMetadata
 import net.jkraemer.photos.core.geoPointOrNull
 import net.jkraemer.photos.ui.detail.InfoSource
+import org.json.JSONException
 
 /** What the info panel shows for an item only the server has; [durationMs] is the item's, 0 for a photo. */
 fun remoteMetadata(details: ImmichAssetDetails, durationMs: Long): MediaMetadata = MediaMetadata(
@@ -39,14 +41,20 @@ class AlbumInfoSource(
 ) : InfoSource {
     override suspend fun metadata(item: MediaItem, withLocation: Boolean): MediaMetadata {
         if (localUriOf(item) != null) return library.metadata(item, withLocation)
-        // Offline, with no stored details (another user's photo), the panel
-        // shows what the item itself knows rather than failing.
+        // Offline, with no stored details (another user's photo), or with an
+        // answer it cannot read, the panel shows what the item itself knows rather than failing.
         return try {
             remoteMetadata(details((item.id as MediaId.Remote).assetId), item.durationMs)
         } catch (_: IOException) {
-            MediaMetadata(displayName = "", mimeType = item.mimeType)
+            itemOnly(item)
+        } catch (_: JSONException) {
+            itemOnly(item)
+        } catch (_: DateTimeParseException) {
+            itemOnly(item)
         }
     }
+
+    private fun itemOnly(item: MediaItem) = MediaMetadata(displayName = "", mimeType = item.mimeType)
 
     override suspend fun placeName(point: GeoPoint): String? = library.placeName(point)
 }

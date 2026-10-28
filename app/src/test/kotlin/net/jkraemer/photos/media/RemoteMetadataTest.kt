@@ -2,6 +2,7 @@ package net.jkraemer.photos.media
 
 import java.io.IOException
 import java.time.Instant
+import java.time.format.DateTimeParseException
 import kotlinx.coroutines.runBlocking
 import net.jkraemer.photos.FakeInfoSource
 import net.jkraemer.photos.core.GeoPoint
@@ -10,6 +11,7 @@ import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.MediaMetadata
 import net.jkraemer.photos.item
 import net.jkraemer.photos.remoteItem
+import org.json.JSONException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -76,5 +78,12 @@ class RemoteMetadataTest {
     @Test fun `server-only details that cannot be fetched leave the panel with what the item knows`() = runBlocking {
         val source = AlbumInfoSource(library) { throw IOException("offline") }
         assertEquals(MediaMetadata("", "image/jpeg"), source.metadata(remoteItem("abc", at), withLocation = true))
+    }
+
+    @Test fun `server details that cannot be read leave the panel with what the item knows`() = runBlocking {
+        val garbled = AlbumInfoSource(library) { throw JSONException("not an asset") }
+        assertEquals(MediaMetadata("", "image/jpeg"), garbled.metadata(remoteItem("abc", at), withLocation = true))
+        val badDate = AlbumInfoSource(library) { throw DateTimeParseException("not a date", "yesterday", 0) }
+        assertEquals(MediaMetadata("", "image/jpeg"), badDate.metadata(remoteItem("abc", at), withLocation = true))
     }
 }

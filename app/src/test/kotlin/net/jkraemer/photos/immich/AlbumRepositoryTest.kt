@@ -4,7 +4,6 @@ import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.produceIn
@@ -34,18 +33,6 @@ import org.junit.rules.TemporaryFolder
 import org.json.JSONObject
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-
-private class FakeLocalFiles(var files: List<LocalFile> = emptyList()) : LocalFiles {
-    val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
-    var asked = 0
-
-    override suspend fun named(names: Collection<String>): List<LocalFile> {
-        asked++
-        return files.filter { it.displayName in names }
-    }
-
-    override fun changes() = changed
-}
 
 @RunWith(RobolectricTestRunner::class)
 class AlbumRepositoryTest {

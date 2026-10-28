@@ -3,6 +3,7 @@ package net.jkraemer.photos.media
 import android.net.Uri
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.media3.datasource.DataSource
+import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.immich.ImmichClient
@@ -61,6 +62,9 @@ class MediaSources(
 
     /** The data source [video] needs; null for a local file, which ExoPlayer's default source reads. */
     fun videoData(item: MediaItem): DataSource.Factory? = if (localUriOf(item) == null) serverVideoData else null
+
+    /** An album card's cover: the server's preview of the album thumbnail, null without one or without a server. */
+    fun albumCover(album: ImmichAlbum): Any? = album.coverAssetId?.let { id -> client?.previewUrl(id) }
 
     private fun assetId(item: MediaItem) = (item.id as MediaId.Remote).assetId
 
