@@ -1,0 +1,193 @@
+package net.jkraemer.photos.immich
+
+import java.io.IOException
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import net.jkraemer.photos.core.ImmichAlbum
+import net.jkraemer.photos.core.ImmichAsset
+import net.jkraemer.photos.core.ImmichAssetDetails
+import net.jkraemer.photos.core.ServerVersion
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+sealed interface ConnectionCheck {
+    data object Ok : ConnectionCheck
+    data object Unreachable : ConnectionCheck
+    data class UnsupportedVersion(val version: ServerVersion) : ConnectionCheck
+    data object KeyRejected : ConnectionCheck
+    data object MissingPermission : ConnectionCheck
+}
+
+/** A request failed with a non-2xx answer after the connection had been checked. */
+class ImmichException(message: String) : IOException(message)
+
+private const val SEARCH_PAGE_SIZE = 1000
+
+/**
+ * Reads albums, album membership and asset metadata from an Immich server.
+ * Every request carries the key itself, so [check] can try a connection that is not stored yet.
+ */
+class ImmichClient(private val http: OkHttpClient, private val connection: () -> ImmichConnection?) {
+
+    suspend fun check(candidate: ImmichConnection): ConnectionCheck = withContext(Dispatchers.IO) {
+        try {
+            val version = http.newCall(get(candidate, "/api/server/version")).execute().use {
+                if (!it.isSuccessful) return@withContext ConnectionCheck.Unreachable
+                parseVersion(JSONObject(it.body!!.string()))
+            }
+            if (!version.isSupported) return@withContext ConnectionCheck.UnsupportedVersion(version)
+            http.newCall(get(candidate, "/api/albums")).execute().use {
+                when {
+                    it.code == 401 -> ConnectionCheck.KeyRejected
+                    it.code == 403 -> ConnectionCheck.MissingPermission
+                    it.isSuccessful -> ConnectionCheck.Ok
+                    else -> ConnectionCheck.Unreachable
+                }
+            }
+        } catch (_: IOException) {
+            ConnectionCheck.Unreachable
+        } catch (_: JSONException) {
+            ConnectionCheck.Unreachable
+        }
+    }
+
+    suspend fun albums(): List<ImmichAlbum> = getJson("/api/albums") { body ->
+        JSONArray(body).objects().map {
+            ImmichAlbum(
+                id = it.getString("id"),
+                name = it.getString("albumName"),
+                assetCount = it.getInt("assetCount"),
+                newestAt = it.optStringOrNull("endDate")?.let(Instant::parse),
+                coverAssetId = it.optStringOrNull("albumThumbnailAssetId"),
+            )
+        }
+    }
+
+    /** The album's members as its timeline lists them, which includes other users' photos. */
+    suspend fun albumAssets(albumId: String): List<ImmichAsset> {
+        val buckets = getJson("/api/timeline/buckets?albumId=$albumId") { body ->
+            JSONArray(body).objects().map { it.getString("timeBucket") }
+        }
+        return buckets.flatMap { bucket ->
+            getJson("/api/timeline/bucket?albumId=$albumId&timeBucket=$bucket") { body -> parseBucket(JSONObject(body)) }
+        }
+    }
+
+    /** Metadata of the user's own assets in the album; search does not see other users' photos. */
+    suspend fun ownAssetDetails(albumId: String): List<ImmichAssetDetails> {
+        val details = mutableListOf<ImmichAssetDetails>()
+        var cursor: String? = null
+        do {
+            val request = JSONObject()
+                .put("filter", JSONObject().put("albumIds", JSONObject().put("any", JSONArray().put(albumId))))
+                .put("withExif", true)
+                .put("size", SEARCH_PAGE_SIZE)
+            cursor?.let { request.put("cursor", it) }
+            val page = send(post("/api/search/metadata", request.toString())) { JSONObject(it).getJSONObject("assets") }
+            details += page.getJSONArray("items").objects().map(::parseDetails)
+            cursor = page.optStringOrNull("nextCursor")
+        } while (cursor != null)
+        return details
+    }
+
+    suspend fun assetDetails(assetId: String): ImmichAssetDetails =
+        getJson("/api/assets/$assetId") { parseDetails(JSONObject(it)) }
+
+    fun thumbnailUrl(assetId: String) = assetUrl(assetId, "/thumbnail?size=thumbnail")
+    fun previewUrl(assetId: String) = assetUrl(assetId, "/thumbnail?size=preview")
+    fun fullsizeUrl(assetId: String) = assetUrl(assetId, "/thumbnail?size=fullsize")
+    fun originalUrl(assetId: String) = assetUrl(assetId, "/original")
+    fun playbackUrl(assetId: String) = assetUrl(assetId, "/video/playback")
+
+    private fun assetUrl(assetId: String, suffix: String) = "${requireConnection().serverUrl}/api/assets/$assetId$suffix"
+
+    private fun requireConnection() = connection() ?: throw ImmichException("No Immich connection")
+
+    private fun get(c: ImmichConnection, path: String) =
+        Request.Builder().url(c.serverUrl + path).header("x-api-key", c.apiKey).build()
+
+    private fun post(path: String, json: String): Request {
+        val c = requireConnection()
+        return Request.Builder().url(c.serverUrl + path).header("x-api-key", c.apiKey)
+            .post(json.toRequestBody("application/json".toMediaType())).build()
+    }
+
+    private suspend fun <T> getJson(path: String, parse: (String) -> T): T =
+        send(get(requireConnection(), path), parse)
+
+    private suspend fun <T> send(request: Request, parse: (String) -> T): T = withContext(Dispatchers.IO) {
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw ImmichException("${request.url.encodedPath}: HTTP ${response.code}")
+            parse(response.body!!.string())
+        }
+    }
+}
+
+private fun parseVersion(json: JSONObject) =
+    ServerVersion(json.getInt("major"), json.getInt("minor"), json.getInt("patch"))
+
+/** The bucket is a set of parallel column arrays; its timestamps carry no zone and are UTC. */
+private fun parseBucket(json: JSONObject): List<ImmichAsset> {
+    val ids = json.getJSONArray("id")
+    val createdAt = json.getJSONArray("fileCreatedAt")
+    val isImage = json.getJSONArray("isImage")
+    val duration = json.getJSONArray("duration")
+    return (0 until ids.length()).map {
+        ImmichAsset(
+            id = ids.getString(it),
+            takenAt = LocalDateTime.parse(createdAt.getString(it)).toInstant(ZoneOffset.UTC),
+            isImage = isImage.getBoolean(it),
+            durationMs = if (duration.isNull(it)) 0 else duration.getLong(it),
+        )
+    }
+}
+
+private fun parseDetails(json: JSONObject): ImmichAssetDetails {
+    val exif = json.optJSONObject("exifInfo") ?: JSONObject()
+    return ImmichAssetDetails(
+        id = json.getString("id"),
+        originalFileName = json.getString("originalFileName"),
+        mimeType = json.getString("originalMimeType"),
+        sizeBytes = exif.optLongOrNull("fileSizeInByte"),
+        width = json.optIntOrNull("width"),
+        height = json.optIntOrNull("height"),
+        takenAt = Instant.parse(json.getString("fileCreatedAt")),
+        make = exif.optStringOrNull("make"),
+        model = exif.optStringOrNull("model"),
+        lensModel = exif.optStringOrNull("lensModel"),
+        focalLengthMm = exif.optDoubleOrNull("focalLength"),
+        fNumber = exif.optDoubleOrNull("fNumber"),
+        exposureTimeSeconds = exif.optStringOrNull("exposureTime")?.let(::exposureSeconds),
+        iso = exif.optIntOrNull("iso"),
+        latitude = exif.optDoubleOrNull("latitude"),
+        longitude = exif.optDoubleOrNull("longitude"),
+    )
+}
+
+/** Immich sends the exposure as text: a fraction such as "1/1058" or a decimal such as "0.5". */
+private fun exposureSeconds(text: String): Double? {
+    val parts = text.split('/')
+    return if (parts.size == 2) {
+        val numerator = parts[0].toDoubleOrNull()
+        val denominator = parts[1].toDoubleOrNull()
+        if (numerator == null || denominator == null || denominator == 0.0) null else numerator / denominator
+    } else {
+        text.toDoubleOrNull()
+    }
+}
+
+private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
+
+private fun JSONObject.optStringOrNull(name: String) = if (isNull(name)) null else getString(name)
+private fun JSONObject.optIntOrNull(name: String) = if (isNull(name)) null else getInt(name)
+private fun JSONObject.optLongOrNull(name: String) = if (isNull(name)) null else getLong(name)
+private fun JSONObject.optDoubleOrNull(name: String) = if (isNull(name)) null else getDouble(name)

@@ -1,0 +1,87 @@
+{
+  "duration": [
+    null,
+    null,
+    26400
+  ],
+  "id": [
+    "ca982e34-a685-4cb8-9768-da50f8630d60",
+    "a79e9c48-839a-4197-a732-848a66052a13",
+    "22aab424-2001-4e5a-aa07-c48e88016bcc"
+  ],
+  "visibility": [
+    "timeline",
+    "timeline",
+    "timeline"
+  ],
+  "isFavorite": [
+    false,
+    false,
+    false
+  ],
+  "isImage": [
+    true,
+    true,
+    false
+  ],
+  "isTrashed": [
+    false,
+    false,
+    false
+  ],
+  "livePhotoVideoId": [
+    null,
+    null,
+    null
+  ],
+  "fileCreatedAt": [
+    "2026-10-15T13:14:22",
+    "2026-10-13T04:29:57.294",
+    "2026-10-13T04:08:02"
+  ],
+  "localOffsetHours": [
+    0,
+    8,
+    8
+  ],
+  "createdAt": [
+    "2026-10-27T04:04:23.757543",
+    "2026-10-24T10:53:34.881918",
+    "2026-10-24T10:53:43.099003"
+  ],
+  "ownerId": [
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000001"
+  ],
+  "projectionType": [
+    null,
+    null,
+    null
+  ],
+  "ratio": [
+    1.333,
+    1.328,
+    0.563
+  ],
+  "status": [
+    "active",
+    "active",
+    "active"
+  ],
+  "thumbhash": [
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  ],
+  "city": [
+    null,
+    null,
+    null
+  ],
+  "country": [
+    null,
+    null,
+    null
+  ]
+}
