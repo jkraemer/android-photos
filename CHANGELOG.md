@@ -10,7 +10,7 @@ User-visible changes, in the spirit of [Keep a Changelog](https://keepachangelog
   bottom left. An album opens with a large cover that changes to another of
   its photos every 2 seconds, then shows its photos in the same timeline
   grid and detail view as the Library, without Delete. Photos also on the
-  phone come from the phone.
+  phone load from the phone; the rest is cached (2 GB).
 
 ## [0.2.0] - 2026-10-28
 

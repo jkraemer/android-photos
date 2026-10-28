@@ -36,13 +36,23 @@ produces an unsigned APK.
   `centredItem`, `neighbourAfterRemoval`, `MediaAccess`, `LocationAsk`,
   `findLinks`/`cleanRecognisedText`/`scaledToLongEdge` (recognised text);
   `PhotoInfo.kt` holds the info panel's model and wording (`MediaMetadata`,
-  `InfoFormat`, `placeName`, `geoUri`, `panelOpenAfterDrag`).
+  `InfoFormat`, `placeName`, `geoUri`, `panelOpenAfterDrag`);
+  `Immich.kt` holds the albums' model and rules (`ServerVersion`,
+  `ImmichAlbum`, `ImmichAsset`, `ImmichAssetDetails`, `matchLocalTwin`,
+  `albumItems`, `albumsInDisplayOrder`, `nextCover`); `MediaId` is `Local`
+  (MediaStore id) or `Remote` (Immich asset id).
 - **`app`** touches the system: `MediaStoreRepository` (query + observer
   flow), `MediaThumbnailFetcher` (Coil, via `ContentResolver.loadThumbnail`),
   `MediaActions` (share, trash request, map intent), `MediaStoreMetadataSource`
   (MediaStore + EXIF + video container), `GeocoderPlaceNames`,
   `MlKitTextRecognizer`,
   `PermissionGate`, `GridScreen`, `DetailScreen`, `FilmStrip`, `InfoPanel`,
+  `ImmichClient` (server API), `ConnectionStore`, `ApiKeyInterceptor`,
+  `AlbumRepository` (stored albums), `MediaStoreLocalFiles`, `MediaSources`
+  (phone file or server, per item), `AlbumInfoSource`, `AlbumTextRecognizer`,
+  `AlbumsViewModel`, `SectionSwitch`, `AlbumsScreen`, `AlbumScreen`,
+  `ConnectionForm`; `PhotosApplication` owns the connection, the HTTP client
+  and the caches,
   `VideoPage`. `MainActivity` is the composition
   root; the detail view overlays the grid so the grid keeps its scroll state.
 
@@ -61,9 +71,23 @@ produces an unsigned APK.
   subcomposition, so a captured list goes out of bounds when an item arrives.
 - **EXIF goes through androidx's `ExifInterface`.** The platform class
   (API 36) has no LensModel tag; the androidx one ships with Coil anyway.
-- **The system geocoder needs `INTERNET`.** On GrapheneOS an app without it
+- **`INTERNET` serves the Immich server and the system geocoder.** On GrapheneOS an app without it
   gets `isPresent() == false` and "geocoding requires
   android.permission.INTERNET", even with the Geocoder setting on.
+- **Album membership comes from `/timeline/bucket`.** Metadata search sees
+  only the user's own assets, not those of albums shared with them.
+- **Timeline bucket timestamps are UTC without a zone suffix.**
+- **The API key is added per hop by a network interceptor**, only for the
+  configured server's origin: from the request's `ImmichConnection` tag (a
+  connection being checked) or else the stored connection. A redirect to
+  another host leaves it behind.
+- **The cache is 2 GiB: 1.5 GiB images (Coil) + 0.5 GiB videos** (Media3
+  `SimpleCache`, one per process, in `PhotosApplication`). Local files never
+  enter either.
+- **The connection lives in `noBackupFilesDir`**, and the key field is not
+  saveable state, so the key reaches neither a backup nor a saved bundle.
+- **`GridScreen` takes an optional header that scrolls with it.** Index maths
+  subtract it; no floating date shows while it is visible.
 - **Locations need `ACCESS_MEDIA_LOCATION` and `setRequireOriginal`.**
   Without both, Android strips GPS from EXIF and video metadata; a revoked
   permission makes the original read throw `SecurityException`.
