@@ -10,6 +10,7 @@ import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichAssetDetails
 import net.jkraemer.photos.core.ServerVersion
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -39,6 +40,7 @@ private const val SEARCH_PAGE_SIZE = 1000
 class ImmichClient(private val http: OkHttpClient, private val connection: () -> ImmichConnection?) {
 
     suspend fun check(candidate: ImmichConnection): ConnectionCheck = withContext(Dispatchers.IO) {
+        if (candidate.serverUrl.toHttpUrlOrNull() == null) return@withContext ConnectionCheck.Unreachable
         try {
             val version = http.newCall(get(candidate, "/api/server/version")).execute().use {
                 if (!it.isSuccessful) return@withContext ConnectionCheck.Unreachable

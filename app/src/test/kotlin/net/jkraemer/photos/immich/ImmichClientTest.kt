@@ -3,6 +3,7 @@ package net.jkraemer.photos.immich
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import net.jkraemer.photos.core.ServerVersion
+import net.jkraemer.photos.media.ApiKeyInterceptor
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -148,6 +149,19 @@ class ImmichClientTest {
         other.takeRequest()
         assertEquals("candidate-key", other.takeRequest().getHeader("x-api-key"))
         other.shutdown()
+    }
+
+    @Test fun checkSendsTheCandidateKeyThroughTheKeyInterceptor() = runBlocking {
+        val shared = OkHttpClient.Builder().addInterceptor(ApiKeyInterceptor { connection }).build()
+        server.enqueue(MockResponse().setBody("""{"major":3,"minor":3,"patch":5}"""))
+        server.enqueue(MockResponse().setBody("[]"))
+        assertEquals(ConnectionCheck.Ok, ImmichClient(shared, { connection }).check(connection.copy(apiKey = "new-key")))
+        assertEquals("new-key", server.takeRequest().getHeader("x-api-key"))
+        assertEquals("new-key", server.takeRequest().getHeader("x-api-key"))
+    }
+
+    @Test fun malformedServerUrlIsUnreachable() = runBlocking {
+        assertEquals(ConnectionCheck.Unreachable, client.check(ImmichConnection("not a url", "key")))
     }
 
     @Test fun unreachableServerIsReported() = runBlocking {
