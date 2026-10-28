@@ -1,6 +1,7 @@
 package net.jkraemer.photos.immich
 
 import java.io.IOException
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -28,8 +29,8 @@ sealed interface ConnectionCheck {
     data object MissingPermission : ConnectionCheck
 }
 
-/** A request failed with a non-2xx answer after the connection had been checked. */
-class ImmichException(message: String) : IOException(message)
+/** A request after the connection check failed: a non-2xx answer, or a 2xx one that cannot be read. */
+class ImmichException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 private const val SEARCH_PAGE_SIZE = 1000
 
@@ -96,9 +97,12 @@ class ImmichClient(private val http: OkHttpClient, private val connection: () ->
                 .put("withExif", true)
                 .put("size", SEARCH_PAGE_SIZE)
             cursor?.let { request.put("cursor", it) }
-            val page = send(post("/api/search/metadata", request.toString())) { JSONObject(it).getJSONObject("assets") }
-            details += page.getJSONArray("items").objects().map(::parseDetails)
-            cursor = page.optStringOrNull("nextCursor")
+            val (items, next) = send(post("/api/search/metadata", request.toString())) { body ->
+                val page = JSONObject(body).getJSONObject("assets")
+                page.getJSONArray("items").objects().map(::parseDetails) to page.optStringOrNull("nextCursor")
+            }
+            details += items
+            cursor = next
         } while (cursor != null)
         return details
     }
@@ -128,10 +132,18 @@ class ImmichClient(private val http: OkHttpClient, private val connection: () ->
     private suspend fun <T> getJson(path: String, parse: (String) -> T): T =
         send(get(requireConnection(), path), parse)
 
+    /** Callers catch [IOException] only: an answer [parse] cannot read is an [ImmichException] too. */
     private suspend fun <T> send(request: Request, parse: (String) -> T): T = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw ImmichException("${request.url.encodedPath}: HTTP ${response.code}")
-            parse(response.body!!.string())
+            val path = request.url.encodedPath
+            if (!response.isSuccessful) throw ImmichException("$path: HTTP ${response.code}")
+            try {
+                parse(response.body!!.string())
+            } catch (e: JSONException) {
+                throw ImmichException("$path: unreadable answer", e)
+            } catch (e: DateTimeException) {
+                throw ImmichException("$path: unreadable answer", e)
+            }
         }
     }
 }

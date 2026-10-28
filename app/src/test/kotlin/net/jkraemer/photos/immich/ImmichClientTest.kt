@@ -113,6 +113,22 @@ class ImmichClientTest {
         assertTrue(failure is ImmichException)
     }
 
+    @Test fun unreadableAnswersAreExceptions() {
+        fun failure(call: suspend () -> Any) = runCatching { runBlocking { call() } }.exceptionOrNull()
+        respond(fixture("buckets.json"))
+        respond(fixture("bucket.json").replace("2026-10-13T04:29:57.294", "yesterday"))
+        assertTrue(failure { client.albumAssets("album-1") } is ImmichException)
+
+        respond("""{"id": "a", "originalFileName": "a.jpg", "originalMimeType": "image/jpeg", "fileCreatedAt": "yesterday"}""")
+        assertTrue(failure { client.assetDetails("a") } is ImmichException)
+
+        respond(lastSearchPage().replace("\"originalFileName\"", "\"fileName\""))
+        assertTrue(failure { client.ownAssetDetails("album-1") } is ImmichException)
+
+        respond("<html>")
+        assertTrue(failure { client.albums() } is ImmichException)
+    }
+
     @Test fun urlsPointAtTheServer() {
         val base = connection.serverUrl
         assertEquals("$base/api/assets/x/thumbnail?size=thumbnail", client.thumbnailUrl("x"))

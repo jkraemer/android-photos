@@ -1,7 +1,6 @@
 package net.jkraemer.photos.media
 
 import java.io.IOException
-import java.time.format.DateTimeParseException
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.ImmichAssetDetails
 import net.jkraemer.photos.core.MediaId
@@ -9,7 +8,6 @@ import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaMetadata
 import net.jkraemer.photos.core.geoPointOrNull
 import net.jkraemer.photos.ui.detail.InfoSource
-import org.json.JSONException
 
 /** What the info panel shows for an item only the server has; [durationMs] is the item's, 0 for a photo. */
 fun remoteMetadata(details: ImmichAssetDetails, durationMs: Long): MediaMetadata = MediaMetadata(
@@ -46,10 +44,6 @@ class AlbumInfoSource(
         return try {
             remoteMetadata(details((item.id as MediaId.Remote).assetId), item.durationMs)
         } catch (_: IOException) {
-            itemOnly(item)
-        } catch (_: JSONException) {
-            itemOnly(item)
-        } catch (_: DateTimeParseException) {
             itemOnly(item)
         }
     }

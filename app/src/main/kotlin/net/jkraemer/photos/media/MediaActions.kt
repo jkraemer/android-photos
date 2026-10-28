@@ -23,7 +23,6 @@ import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichException
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONException
 
 /** The system share sheet for [item], with read access granted to the receiving app. */
 fun shareIntent(item: MediaItem): Intent = shareIntent(localUriOf(item), item.mimeType)
@@ -54,8 +53,6 @@ suspend fun shareFile(item: MediaItem, client: ImmichClient, http: OkHttpClient,
         client.assetDetails(assetId).originalFileName
     } catch (_: IOException) {
         // Other users' photos may have no details to name the file by, or the server may not answer.
-        null
-    } catch (_: JSONException) {
         null
     }
     // A name from the server never reaches outside the directory, nor names the directory itself.

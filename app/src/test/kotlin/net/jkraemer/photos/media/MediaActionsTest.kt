@@ -67,6 +67,8 @@ class MediaActionsTest {
     private val photoBytes = ByteArray(5000) { it.toByte() }
     /** Asset ids whose details request fails, as for another user's photo the server keeps to itself. */
     private val withoutDetails = mutableSetOf<String>()
+    /** Asset ids whose details come with a taken time that is no timestamp. */
+    private val unreadableDetails = mutableSetOf<String>()
     /** File names the server reports, by asset id; IMG_4661.HEIC for the others. */
     private val fileNames = mutableMapOf<String, String>()
 
@@ -92,6 +94,8 @@ class MediaActionsTest {
                         MockResponse().setBody(Buffer().write(photoBytes)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
                     path.endsWith("/original") -> MockResponse().setBody(Buffer().write(photoBytes))
                     withoutDetails.any { path == "/api/assets/$it" } -> MockResponse().setResponseCode(404)
+                    unreadableDetails.any { path == "/api/assets/$it" } ->
+                        MockResponse().setBody(details(path.substringAfterLast('/')).replace("2026-10-13T04:29:57.294Z", "yesterday"))
                     else -> MockResponse().setBody(details(path.substringAfterLast('/')))
                 }
             }
@@ -130,6 +134,15 @@ class MediaActionsTest {
 
     @Test fun `a remote share without details names the file after the asset`() {
         withoutDetails += "abc"
+        val send = share(remoteItem("abc", Instant.EPOCH))
+        assertEquals(
+            Uri.parse("content://net.jkraemer.photos.files/shared/abc.jpg"),
+            send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
+        )
+    }
+
+    @Test fun `a remote share with unreadable details names the file after the asset`() {
+        unreadableDetails += "abc"
         val send = share(remoteItem("abc", Instant.EPOCH))
         assertEquals(
             Uri.parse("content://net.jkraemer.photos.files/shared/abc.jpg"),

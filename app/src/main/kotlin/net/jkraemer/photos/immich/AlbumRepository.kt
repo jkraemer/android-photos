@@ -90,12 +90,6 @@ class AlbumRepository(
     } catch (e: IOException) {
         Log.i(TAG, "Refresh failed, keeping stored data: $e")
         null
-    } catch (e: JSONException) {
-        Log.i(TAG, "Refresh failed, keeping stored data: $e")
-        null
-    } catch (e: DateTimeParseException) {
-        Log.i(TAG, "Refresh failed, keeping stored data: $e")
-        null
     }
 
     private fun albumsFile() = File(storeDir, "albums.json")

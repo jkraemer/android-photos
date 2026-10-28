@@ -9,6 +9,7 @@ import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.ImmichAssetDetails
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.MediaMetadata
+import net.jkraemer.photos.immich.ImmichException
 import net.jkraemer.photos.item
 import net.jkraemer.photos.remoteItem
 import org.json.JSONException
@@ -81,9 +82,12 @@ class RemoteMetadataTest {
     }
 
     @Test fun `server details that cannot be read leave the panel with what the item knows`() = runBlocking {
-        val garbled = AlbumInfoSource(library) { throw JSONException("not an asset") }
+        // What the client throws for a 2xx answer it cannot parse.
+        val garbled = AlbumInfoSource(library) { throw ImmichException("/api/assets/abc: unreadable answer", JSONException("not an asset")) }
         assertEquals(MediaMetadata("", "image/jpeg"), garbled.metadata(remoteItem("abc", at), withLocation = true))
-        val badDate = AlbumInfoSource(library) { throw DateTimeParseException("not a date", "yesterday", 0) }
+        val badDate = AlbumInfoSource(library) {
+            throw ImmichException("/api/assets/abc: unreadable answer", DateTimeParseException("not a date", "yesterday", 0))
+        }
         assertEquals(MediaMetadata("", "image/jpeg"), badDate.metadata(remoteItem("abc", at), withLocation = true))
     }
 }
