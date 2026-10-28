@@ -29,6 +29,10 @@ class ConnectionStoreTest {
         assertNull(store.load())
     }
 
+    @Test fun connectionTextHidesTheKey() {
+        assertEquals("ImmichConnection(serverUrl=https://immich.example.org, apiKey=***)", connection.toString())
+    }
+
     @Test fun fileLivesInTheGivenDirectory() {
         ConnectionStore(folder.root).save(connection)
         assertTrue(File(folder.root, "immich-connection.json").isFile)
