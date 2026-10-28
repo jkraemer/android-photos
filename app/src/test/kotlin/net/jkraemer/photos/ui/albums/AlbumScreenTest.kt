@@ -82,13 +82,16 @@ class AlbumScreenTest {
     }
 
     /** Hosts the album the way the activity does, with its open item in state. */
-    private fun show(items: List<MediaItem>?, candidates: List<MediaId>, album: ImmichAlbum = this.album) {
+    private fun show(items: List<MediaItem>?, candidates: List<MediaId>, album: ImmichAlbum = this.album) =
+        show({ items }, candidates, album)
+
+    private fun show(items: () -> List<MediaItem>?, candidates: List<MediaId>, album: ImmichAlbum = this.album) {
         compose.setContent {
             var openItemId by remember { mutableStateOf<MediaId?>(null) }
             CompositionLocalProvider(LocalMediaSources provides sources) {
                 AlbumScreen(
                     album,
-                    items,
+                    items(),
                     ZoomLevel.LARGE,
                     labels,
                     GridAnchor(itemId = null, pinnedToBottom = false),
@@ -122,6 +125,26 @@ class AlbumScreenTest {
         compose.onNodeWithText("3 items").assertIsDisplayed()
         awaitTag("cell-c")
         compose.onNodeWithTag("cell-a").assertIsDisplayed()
+    }
+
+    @Test fun `opens on its cover with no floating date over it`() {
+        useFakeImages()
+        show(listOf(a, b, c), candidates = emptyList())
+        awaitTag("cell-c")
+        compose.onNodeWithTag("floating-date").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+    }
+
+    @Test fun `the cover shows before the items arrive and stays as they do`() {
+        useFakeImages()
+        var items by mutableStateOf<List<MediaItem>?>(null)
+        show({ items }, candidates = emptyList())
+        awaitTag("cover-a")
+        compose.onNodeWithText("Baabe 2026").assertIsDisplayed()
+        compose.onNodeWithText("No photos yet").assertDoesNotExist()
+        items = listOf(a, b, c)
+        awaitTag("cell-c")
+        compose.onNodeWithTag("cover-a").assertIsDisplayed()
     }
 
     @Test fun `an album of one says 1 item`() {

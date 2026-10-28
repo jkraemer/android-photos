@@ -124,12 +124,15 @@ fun GridScreen(
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val current = model ?: return@BoxWithConstraints
+        // A header shows before the entries exist, and with none, in the same
+        // lazy grid throughout: it is never swapped out as they arrive.
+        val current = model
+        if (current == null && header == null) return@BoxWithConstraints
         // Layout follows the model's level, not the requested one: switching
         // columns before the new entries exist would scroll the old grid and
         // lose the position the new model is about to restore.
-        val level = current.level
-        if (current.items.isEmpty()) {
+        val level = current?.level ?: level
+        if (current != null && current.items.isEmpty() && header == null) {
             Text("No photos yet", Modifier.align(Alignment.Center).testTag("empty"), color = Color.Gray)
             return@BoxWithConstraints
         }
@@ -138,20 +141,29 @@ fun GridScreen(
         val thumbnailPx = thumbnailSizePx(cellPx)
 
         LaunchedEffect(current) {
+            if (current == null) return@LaunchedEffect
             positionGrid(gridState, current, firstEntry, currentAnchor, pinchFocus.value)
             pinchFocus.value = null
         }
         val onPinchStep by rememberUpdatedState { zoomIn: Boolean, focal: Offset ->
             val next = if (zoomIn) level.closer() else level.farther()
-            if (next != level) {
+            // Before the entries exist there is no cell to keep under the fingers.
+            if (current != null && next != level) {
                 pinchFocus.value = cellUnder(gridState, current, firstEntry, focal)
                 onLevelChange(next)
             }
         }
 
-        val newestVisible by remember(current) { derivedStateOf { newestVisibleItem(gridState, current, firstEntry) } }
+        val newestVisible by remember(current) {
+            derivedStateOf { current?.let { newestVisibleItem(gridState, it, firstEntry) } }
+        }
+        // The header holds its own title, under the caller's controls; a floating date would cover both.
+        val headerVisible by remember(firstEntry) {
+            derivedStateOf { firstEntry > 0 && gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.index == 0 }
+        }
         val reportAnchor by rememberUpdatedState(onAnchorChange)
         LaunchedEffect(current) {
+            if (current == null) return@LaunchedEffect
             snapshotFlow { newestVisible to !gridState.canScrollForward }
                 .distinctUntilChanged()
                 .collect { (index, atBottom) ->
@@ -162,8 +174,8 @@ fun GridScreen(
                     }
                 }
         }
-        LaunchedEffect(anchor) {
-            if (anchor != lastReported.value) revealAnchor(gridState, current, firstEntry, anchor)
+        LaunchedEffect(anchor, current == null) {
+            if (current != null && anchor != lastReported.value) revealAnchor(gridState, current, firstEntry, anchor)
         }
 
         LazyVerticalGrid(
@@ -192,6 +204,7 @@ fun GridScreen(
             // backing but not its text. The cells
             // between two headers form one run, so the grid's item indices stay
             // those of the entries, after [firstEntry].
+            if (current == null) return@LazyVerticalGrid
             val entries = current.grid.entries
             var start = 0
             while (start < entries.size) {
@@ -218,7 +231,9 @@ fun GridScreen(
             }
         }
 
-        val floating = newestVisible?.let { labels.floating(level, current.items[it].takenAt) }
+        val floating = if (headerVisible || current == null) null else {
+            newestVisible?.let { labels.floating(level, current.items[it].takenAt) }
+        }
         if (floating != null) {
             Box(
                 Modifier

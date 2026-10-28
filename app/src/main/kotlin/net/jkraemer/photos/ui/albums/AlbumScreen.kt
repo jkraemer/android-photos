@@ -69,8 +69,8 @@ import net.jkraemer.photos.ui.grid.GridScreen
 private const val COVER_INTERVAL_MS = 2_000L
 private const val COVER_CROSSFADE_MS = 400
 
-/** The cover is 45 % of the width, times 1.5, high. */
-private const val COVER_HEIGHT_PER_WIDTH = 0.45f * 1.5f
+/** The cover's height for its width, as in the iPhone's album view. */
+private const val COVER_HEIGHT_PER_WIDTH = 1.2f
 
 /**
  * One album: its cover with name and item count, then its [items] in the
@@ -117,11 +117,8 @@ fun AlbumScreen(
 
     BackHandler(onBack = onBack)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (items.isNullOrEmpty()) {
-            hero()
-        } else {
-            GridScreen(items, level, labels, anchor, onAnchorChange, onLevelChange, onOpen, header = hero)
-        }
+        // Shown before the items are known too, so the cover stays in place as they arrive.
+        GridScreen(items.orEmpty(), level, labels, anchor, onAnchorChange, onLevelChange, onOpen, header = hero)
         if (openItemId == null) {
             IconButton(
                 onClick = onBack,

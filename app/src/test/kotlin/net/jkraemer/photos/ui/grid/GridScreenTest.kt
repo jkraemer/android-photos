@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -367,5 +368,35 @@ class GridScreenTest {
         compose.waitForIdle()
         compose.onNodeWithTag("hero").assertIsDisplayed()
         assertEquals(topOf("grid"), topOf("hero"), 0.5f)
+    }
+
+    @Test fun `the floating date waits until the header has scrolled off`() {
+        compose.setContent {
+            GridScreen(daily(100), ZoomLevel.LARGE, labels, top, onAnchorChange = {}, onLevelChange = {}, onOpen = {}, header = hero)
+        }
+        awaitTag("cell-1")
+        compose.waitForIdle()
+        compose.onNodeWithTag("floating-date").assertDoesNotExist()
+        compose.onNodeWithTag("grid").performScrollToIndex(60)
+        compose.waitForIdle()
+        compose.onNodeWithTag("hero").assertDoesNotExist()
+        compose.onNodeWithTag("floating-date").assertIsDisplayed()
+    }
+
+    @Test fun `a header shows before its items arrive and stays the same one`() {
+        var items by mutableStateOf(emptyList<MediaItem>())
+        var mounts = 0
+        compose.setContent {
+            GridScreen(items, ZoomLevel.LARGE, labels, top, onAnchorChange = {}, onLevelChange = {}, onOpen = {}) {
+                remember { mounts++ }
+                hero()
+            }
+        }
+        awaitTag("hero")
+        compose.onNodeWithTag("empty").assertDoesNotExist()
+        items = daily(30)
+        awaitTag("cell-1")
+        compose.onNodeWithTag("hero").assertIsDisplayed()
+        assertEquals(1, mounts)
     }
 }
