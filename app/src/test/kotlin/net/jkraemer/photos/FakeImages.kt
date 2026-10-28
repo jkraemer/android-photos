@@ -6,8 +6,10 @@ import coil3.Image
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import coil3.intercept.Interceptor
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.test.FakeImageLoaderEngine
+import java.io.IOException
 import org.robolectric.RuntimeEnvironment
 
 /**
@@ -35,4 +37,13 @@ fun useFakeImages(
     SingletonImageLoader.setUnsafe(
         ImageLoader.Builder(RuntimeEnvironment.getApplication()).components { add(recorder); add(engine) }.build(),
     )
+}
+
+/** Makes every image request fail, the way a server out of reach does. */
+@OptIn(DelicateCoilApi::class)
+fun useFailingImages() {
+    val engine = FakeImageLoaderEngine.Builder()
+        .default { chain -> ErrorResult(null, chain.request, IOException("offline")) }
+        .build()
+    SingletonImageLoader.setUnsafe(ImageLoader.Builder(RuntimeEnvironment.getApplication()).components { add(engine) }.build())
 }

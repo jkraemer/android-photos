@@ -48,6 +48,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.Job
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
+import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.LocationAsk
 import net.jkraemer.photos.core.MediaAccess
 import net.jkraemer.photos.core.MediaItem
@@ -70,8 +71,10 @@ import net.jkraemer.photos.media.trashRequest
 import net.jkraemer.photos.ui.PermissionGate
 import net.jkraemer.photos.ui.Section
 import net.jkraemer.photos.ui.SectionSwitch
+import net.jkraemer.photos.ui.albums.AlbumScreen
 import net.jkraemer.photos.ui.albums.AlbumsScreen
 import net.jkraemer.photos.ui.albums.ConnectionForm
+import net.jkraemer.photos.ui.albums.rememberCoverCandidates
 import net.jkraemer.photos.ui.detail.DetailActions
 import net.jkraemer.photos.ui.detail.DetailScreen
 import net.jkraemer.photos.ui.detail.InfoSource
@@ -168,6 +171,7 @@ class MainActivity : ComponentActivity() {
         var editingServer by rememberSaveable { mutableStateOf(false) }
         val connection by albums.connection.collectAsStateWithLifecycle()
         val openItemId by photos.openItemId.collectAsStateWithLifecycle()
+        val openAlbumItemId by albums.openAlbumItemId.collectAsStateWithLifecycle()
         val showsForm = section == Section.ALBUMS && (connection == null || editingServer)
         fun showLibrary() {
             section = Section.LIBRARY
@@ -199,16 +203,22 @@ class MainActivity : ComponentActivity() {
                     // Each visit shows the stored list and refreshes it from the server.
                     LaunchedEffect(connection) { albums.loadAlbums() }
                     val list by albums.albums.collectAsStateWithLifecycle()
-                    AlbumsScreen(
-                        list,
-                        coverModel = LocalMediaSources.current::albumCover,
-                        onOpen = albums::openAlbum,
-                        onServerSettings = { editingServer = true },
-                    )
+                    val openAlbumId by albums.openAlbumId.collectAsStateWithLifecycle()
+                    val openAlbum = list?.firstOrNull { it.id == openAlbumId }
+                    if (openAlbum != null) {
+                        AlbumSection(albums, openAlbum)
+                    } else {
+                        AlbumsScreen(
+                            list,
+                            coverModel = LocalMediaSources.current::albumCover,
+                            onOpen = albums::openAlbum,
+                            onServerSettings = { editingServer = true },
+                        )
+                    }
                 }
             }
             // Hidden in the form and while a photo is open, which has its own controls.
-            val photoOpen = section == Section.LIBRARY && openItemId != null
+            val photoOpen = if (section == Section.LIBRARY) openItemId != null else openAlbumItemId != null
             if (!showsForm && !photoOpen) {
                 SectionSwitch(
                     section,
@@ -220,13 +230,18 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun rememberDateLabels(): DateLabels {
+        val locale = LocalConfiguration.current.locales[0]
+        return remember(locale) { DateLabels(locale, ZoneId.systemDefault()) }
+    }
+
+    @Composable
     private fun LibraryScreen(viewModel: PhotosViewModel) {
         val items = viewModel.timeline.collectAsStateWithLifecycle().value ?: return
         val level by viewModel.zoomLevel.collectAsStateWithLifecycle()
         val anchor by viewModel.gridAnchor.collectAsStateWithLifecycle()
         val openItemId by viewModel.openItemId.collectAsStateWithLifecycle()
-        val locale = LocalConfiguration.current.locales[0]
-        val labels = remember(locale) { DateLabels(locale, ZoneId.systemDefault()) }
+        val labels = rememberDateLabels()
         // The detail view overlays the grid, so the grid keeps its scroll
         // state underneath and only needs the last viewed item as its anchor.
         Box(Modifier.fillMaxSize()) {
@@ -252,6 +267,35 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /** [album]'s items in the timeline grid, with the Library's detail view minus trash. */
+    @Composable
+    private fun AlbumSection(albums: AlbumsViewModel, album: ImmichAlbum) {
+        val items by albums.albumItems.collectAsStateWithLifecycle()
+        val level by albums.albumZoomLevel.collectAsStateWithLifecycle()
+        val anchor by albums.albumGridAnchor.collectAsStateWithLifecycle()
+        val openItemId by albums.openAlbumItemId.collectAsStateWithLifecycle()
+        val sources = LocalMediaSources.current
+        val text = remember(sources) { albumTextRecognizer(sources) }
+        AlbumScreen(
+            album,
+            items,
+            level,
+            rememberDateLabels(),
+            anchor,
+            onAnchorChange = albums::anchorAlbumGrid,
+            onLevelChange = albums::setAlbumZoomLevel,
+            openItemId = openItemId,
+            onOpen = albums::openAlbumItem,
+            onCloseItem = albums::closeAlbumItem,
+            actions = detailActions,
+            info = albumInfoSource,
+            text = text,
+            locationGranted = locationGranted,
+            coverCandidates = rememberCoverCandidates(items),
+            onBack = albums::closeAlbum,
+        )
     }
 
     // A confirmed trash needs no handling here: the MediaStore observer emits

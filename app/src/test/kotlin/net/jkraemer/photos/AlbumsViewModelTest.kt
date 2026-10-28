@@ -11,6 +11,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import net.jkraemer.photos.core.MediaId
+import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.immich.AlbumRepository
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.FakeLocalFiles
@@ -144,5 +146,76 @@ class AlbumsViewModelTest {
         assertEquals("a1", viewModel.openAlbumId.value)
         viewModel.closeAlbum()
         assertNull(viewModel.openAlbumId.value)
+    }
+
+    private fun albumFile(id: String) = File(storeDir, "album-$id.json")
+
+    /** Stores album [id] with one photo, asset [assetId]. */
+    private fun storeAlbum(id: String, assetId: String) {
+        storeDir.mkdirs()
+        albumFile(id).writeText(
+            """{"assets":[{"id":"$assetId","takenAt":"2026-10-20T10:00:00Z","isImage":true,"durationMs":0}],"details":[]}""",
+        )
+    }
+
+    private fun awaitAlbumItemIds() =
+        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it != null } } }!!.map { it.id }
+
+    @Test fun `an open album shows its items, at the top and at LARGE`() {
+        storeAlbum("a1", "asset-1")
+        viewModel.openAlbum("a1")
+        assertEquals(listOf(MediaId.Remote("asset-1")), awaitAlbumItemIds())
+        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false), viewModel.albumGridAnchor.value)
+        assertEquals(ZoomLevel.LARGE, viewModel.albumZoomLevel.value)
+        assertNull(viewModel.openAlbumItemId.value)
+    }
+
+    @Test fun `each album starts over with its own items and grid`() {
+        storeAlbum("a1", "asset-1")
+        storeAlbum("a2", "asset-2")
+        viewModel.openAlbum("a1")
+        awaitAlbumItemIds()
+        viewModel.setAlbumZoomLevel(ZoomLevel.SMALL)
+        viewModel.anchorAlbumGrid(GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = true))
+        viewModel.openAlbumItem(MediaId.Remote("asset-1"))
+        viewModel.closeAlbum()
+        assertNull(viewModel.albumItems.value)
+        assertNull(viewModel.openAlbumItemId.value)
+        viewModel.openAlbum("a2")
+        assertEquals(listOf(MediaId.Remote("asset-2")), awaitAlbumItemIds())
+        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false), viewModel.albumGridAnchor.value)
+        assertEquals(ZoomLevel.LARGE, viewModel.albumZoomLevel.value)
+    }
+
+    @Test fun `closing an album's photo anchors the album grid at the one last viewed`() {
+        storeAlbum("a1", "asset-1")
+        viewModel.openAlbum("a1")
+        viewModel.openAlbumItem(MediaId.Remote("asset-1"))
+        assertEquals(MediaId.Remote("asset-1"), viewModel.openAlbumItemId.value)
+        viewModel.closeAlbumItem(MediaId.Remote("asset-1"))
+        assertNull(viewModel.openAlbumItemId.value)
+        assertEquals(GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = false), viewModel.albumGridAnchor.value)
+    }
+
+    @Test fun `an open album's items come from the server and are stored`() {
+        viewModel.save(working)
+        awaitConnection(working)
+        viewModel.openAlbum("a1")
+        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it?.size == 3 } } }
+        assertTrue(albumFile("a1").exists())
+    }
+
+    @Test fun `a disconnect during an album's refresh leaves nothing stored`() {
+        server.shutdown()
+        server = fakeImmichServer(albumDelayMs = 500)
+        viewModel.save(working)
+        awaitConnection(working)
+        viewModel.openAlbum("a1")
+        runBlocking { withTimeout(10_000) { while (server.requestCount < 2 || viewModel.albums.value == null) delay(10) } }
+        viewModel.disconnect()
+        assertNull(viewModel.albumItems.value)
+        // Past the time the delayed answer arrives.
+        runBlocking { delay(1_500) }
+        assertFalse(albumFile("a1").exists())
     }
 }

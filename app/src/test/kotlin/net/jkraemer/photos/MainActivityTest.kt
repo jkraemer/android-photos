@@ -174,4 +174,31 @@ class MainActivityTest {
             compose.onNodeWithText("Trip 2026").assertDoesNotExist()
         }
     }
+
+    @Test fun `an album opens from the list, and back leaves its photo, then the album`() {
+        useFakeImages()
+        launch(connected = true).use { scenario ->
+            compose.onNodeWithTag("section-albums").performClick()
+            awaitText("Trip 2026")
+            compose.onNodeWithText("Trip 2026").performClick()
+            val cell = "cell-ca982e34-a685-4cb8-9768-da50f8630d60"
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(cell)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("14 items").assertIsDisplayed()
+            compose.onNodeWithTag("section-albums").assertIsDisplayed()
+
+            compose.onNodeWithTag(cell).performClick()
+            compose.onNodeWithContentDescription("Share").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Delete").assertDoesNotExist()
+            compose.onNodeWithTag("section-albums").assertDoesNotExist()
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag(cell).assertIsDisplayed()
+            compose.onNodeWithTag("section-albums").assertIsDisplayed()
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithText("14 items").assertDoesNotExist()
+            compose.onNodeWithText("Building Site").assertIsDisplayed()
+            compose.onNodeWithTag("section-albums").assertIsSelected()
+        }
+    }
 }

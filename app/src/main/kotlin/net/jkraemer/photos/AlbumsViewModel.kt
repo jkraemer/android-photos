@@ -13,6 +13,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.ImmichAlbum
+import net.jkraemer.photos.core.MediaId
+import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.immich.AlbumRepository
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichConnection
@@ -36,7 +39,25 @@ class AlbumsViewModel(
     private val _openAlbumId = MutableStateFlow<String?>(null)
     val openAlbumId: StateFlow<String?> = _openAlbumId.asStateFlow()
 
+    private val _albumItems = MutableStateFlow<List<MediaItem>?>(null)
+
+    /** The open album's items in timeline order; null while none is open or nothing is stored yet. */
+    val albumItems: StateFlow<List<MediaItem>?> = _albumItems.asStateFlow()
+
+    // The open album's grid and detail view, apart from the Library's.
+    private val _albumZoomLevel = MutableStateFlow(ZoomLevel.LARGE)
+    val albumZoomLevel: StateFlow<ZoomLevel> = _albumZoomLevel.asStateFlow()
+
+    private val _albumGridAnchor = MutableStateFlow(ALBUM_TOP)
+    val albumGridAnchor: StateFlow<GridAnchor> = _albumGridAnchor.asStateFlow()
+
+    private val _openAlbumItemId = MutableStateFlow<MediaId?>(null)
+    val openAlbumItemId: StateFlow<MediaId?> = _openAlbumItemId.asStateFlow()
+
     private var loading: Job? = null
+
+    /** Collects the open album's items; like [loading], it runs until its request returns. */
+    private var albumLoading: Job? = null
 
     /** Saves and disconnects still running; serialised, and no load starts while one is. */
     private val changes = Mutex()
@@ -61,6 +82,7 @@ class AlbumsViewModel(
         if (otherServer) _albums.value = null
         change {
             loading?.cancelAndJoin()
+            albumLoading?.cancelAndJoin()
             withContext(Dispatchers.IO) {
                 if (otherServer) repository.clear()
                 store.save(c)
@@ -78,10 +100,11 @@ class AlbumsViewModel(
         activeConnection.value = null
         loading?.cancel()
         _albums.value = null
-        _openAlbumId.value = null
+        closeAlbum()
         change {
             withContext(Dispatchers.IO) { store.clear() }
             loading?.cancelAndJoin()
+            albumLoading?.cancelAndJoin()
             withContext(Dispatchers.IO) { repository.clear() }
         }
     }
@@ -99,11 +122,45 @@ class AlbumsViewModel(
         }
     }
 
+    /** Shows album [id] from its top at [ZoomLevel.LARGE], with its stored items, then the server's. */
     fun openAlbum(id: String) {
+        closeAlbum()
         _openAlbumId.value = id
+        _albumZoomLevel.value = ZoomLevel.LARGE
+        _albumGridAnchor.value = ALBUM_TOP
+        albumLoading = viewModelScope.launch {
+            repository.albumItems(id).collect { _albumItems.value = it }
+        }
     }
 
     fun closeAlbum() {
+        albumLoading?.cancel()
         _openAlbumId.value = null
+        _albumItems.value = null
+        _openAlbumItemId.value = null
+    }
+
+    fun setAlbumZoomLevel(level: ZoomLevel) {
+        _albumZoomLevel.value = level
+    }
+
+    /** The album grid reports its scroll position here as the user scrolls. */
+    fun anchorAlbumGrid(anchor: GridAnchor) {
+        _albumGridAnchor.value = anchor
+    }
+
+    fun openAlbumItem(id: MediaId) {
+        _openAlbumItemId.value = id
+    }
+
+    /** Leaves the album's detail view; the album grid then shows [lastViewedId]. */
+    fun closeAlbumItem(lastViewedId: MediaId?) {
+        _openAlbumItemId.value = null
+        _albumGridAnchor.value = GridAnchor(lastViewedId, pinnedToBottom = false)
+    }
+
+    private companion object {
+        /** An album opens at its top, cover first, unlike the Library. */
+        val ALBUM_TOP = GridAnchor(itemId = null, pinnedToBottom = false)
     }
 }
