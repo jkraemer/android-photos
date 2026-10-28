@@ -78,6 +78,7 @@ private const val COVER_HEIGHT_PER_WIDTH = 1.2f
  * detail view over them while [openItemId] is set. Albums are the server's,
  * so the detail view offers no trash. The cover moves on through
  * [coverCandidates] every 2 s while the screen is shown and no photo is open.
+ * Not [shown] while another section is, it neither handles back nor turns its cover.
  */
 @Composable
 fun AlbumScreen(
@@ -97,11 +98,12 @@ fun AlbumScreen(
     locationGranted: Boolean,
     coverCandidates: List<MediaId>,
     onBack: () -> Unit,
+    shown: Boolean = true,
 ) {
     var cover by remember(album.id) { mutableStateOf<MediaId?>(album.coverAssetId?.let { MediaId.Remote(it) }) }
     val candidates by rememberUpdatedState(coverCandidates)
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val rotating = openItemId == null && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val rotating = shown && openItemId == null && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     LaunchedEffect(album.id, rotating) {
         if (!rotating) return@LaunchedEffect
         while (true) {
@@ -115,7 +117,7 @@ fun AlbumScreen(
         override val trash: ((MediaItem) -> Unit)? = null
     } }
 
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = shown, onBack = onBack)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // Shown before the items are known too, so the cover stays in place as they arrive.
         GridScreen(items.orEmpty(), level, labels, anchor, onAnchorChange, onLevelChange, onOpen, header = hero)

@@ -32,7 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -163,7 +165,8 @@ class MainActivity : ComponentActivity() {
     /**
      * The Library and the Albums, switched by the pill at the bottom left.
      * Albums without a connection is the connection form, which the album
-     * list's menu also opens ([editingServer]).
+     * list's menu also opens ([editingServer]). Both sections stay composed
+     * while hidden, so each comes back where it was left.
      */
     @Composable
     private fun Sections(photos: PhotosViewModel, albums: AlbumsViewModel) {
@@ -180,10 +183,30 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = section == Section.ALBUMS) {
             if (editingServer && connection != null) editingServer = false else showLibrary()
         }
+        val albumsShown = section == Section.ALBUMS && !showsForm
         Box(Modifier.fillMaxSize()) {
-            when {
-                section == Section.LIBRARY -> LibraryScreen(photos)
-                showsForm -> ConnectionForm(
+            KeptSection(shown = section == Section.LIBRARY) { LibraryScreen(photos) }
+            if (connection != null) {
+                // Each visit shows the stored list and refreshes it from the server.
+                if (albumsShown) LaunchedEffect(connection) { albums.loadAlbums() }
+                KeptSection(shown = albumsShown) {
+                    val list by albums.albums.collectAsStateWithLifecycle()
+                    val openAlbumId by albums.openAlbumId.collectAsStateWithLifecycle()
+                    val openAlbum = list?.firstOrNull { it.id == openAlbumId }
+                    if (openAlbum != null) {
+                        AlbumSection(albums, openAlbum, shown = albumsShown)
+                    } else {
+                        AlbumsScreen(
+                            list,
+                            coverModel = LocalMediaSources.current::albumCover,
+                            onOpen = albums::openAlbum,
+                            onServerSettings = { editingServer = true },
+                        )
+                    }
+                }
+            }
+            if (showsForm) {
+                ConnectionForm(
                     connection,
                     onCheck = (application as PhotosApplication).immichClient::check,
                     onSaved = { saved ->
@@ -199,23 +222,6 @@ class MainActivity : ComponentActivity() {
                     },
                     onCancel = { if (connection == null) showLibrary() else editingServer = false },
                 )
-                else -> {
-                    // Each visit shows the stored list and refreshes it from the server.
-                    LaunchedEffect(connection) { albums.loadAlbums() }
-                    val list by albums.albums.collectAsStateWithLifecycle()
-                    val openAlbumId by albums.openAlbumId.collectAsStateWithLifecycle()
-                    val openAlbum = list?.firstOrNull { it.id == openAlbumId }
-                    if (openAlbum != null) {
-                        AlbumSection(albums, openAlbum)
-                    } else {
-                        AlbumsScreen(
-                            list,
-                            coverModel = LocalMediaSources.current::albumCover,
-                            onOpen = albums::openAlbum,
-                            onServerSettings = { editingServer = true },
-                        )
-                    }
-                }
             }
             // Hidden in the form and while a photo is open, which has its own controls.
             val photoOpen = if (section == Section.LIBRARY) openItemId != null else openAlbumItemId != null
@@ -227,6 +233,24 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /**
+     * [content] while [shown]. Hidden, it stays composed and keeps its state,
+     * a grid its scroll position, but is neither measured nor drawn, takes no
+     * touches and offers no semantics.
+     */
+    @Composable
+    private fun KeptSection(shown: Boolean, content: @Composable () -> Unit) {
+        Box(
+            Modifier
+                .then(if (shown) Modifier else Modifier.clearAndSetSemantics {})
+                .layout { measurable, constraints ->
+                    if (!shown) return@layout layout(0, 0) {}
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                },
+        ) { content() }
     }
 
     @Composable
@@ -269,9 +293,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** [album]'s items in the timeline grid, with the Library's detail view minus trash. */
+    /** [album]'s items in the timeline grid, with the Library's detail view minus trash; see [AlbumScreen] for [shown]. */
     @Composable
-    private fun AlbumSection(albums: AlbumsViewModel, album: ImmichAlbum) {
+    private fun AlbumSection(albums: AlbumsViewModel, album: ImmichAlbum, shown: Boolean) {
         val items by albums.albumItems.collectAsStateWithLifecycle()
         val level by albums.albumZoomLevel.collectAsStateWithLifecycle()
         val anchor by albums.albumGridAnchor.collectAsStateWithLifecycle()
@@ -295,6 +319,7 @@ class MainActivity : ComponentActivity() {
             locationGranted = locationGranted,
             coverCandidates = rememberCoverCandidates(items),
             onBack = albums::closeAlbum,
+            shown = shown,
         )
     }
 

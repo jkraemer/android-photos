@@ -1,6 +1,7 @@
 package net.jkraemer.photos.ui.albums
 
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,10 +83,10 @@ class AlbumScreenTest {
     }
 
     /** Hosts the album the way the activity does, with its open item in state. */
-    private fun show(items: List<MediaItem>?, candidates: List<MediaId>, album: ImmichAlbum = this.album) =
-        show({ items }, candidates, album)
+    private fun show(items: List<MediaItem>?, candidates: List<MediaId>, album: ImmichAlbum = this.album, shown: Boolean = true) =
+        show({ items }, candidates, album, shown)
 
-    private fun show(items: () -> List<MediaItem>?, candidates: List<MediaId>, album: ImmichAlbum = this.album) {
+    private fun show(items: () -> List<MediaItem>?, candidates: List<MediaId>, album: ImmichAlbum = this.album, shown: Boolean = true) {
         compose.setContent {
             var openItemId by remember { mutableStateOf<MediaId?>(null) }
             CompositionLocalProvider(LocalMediaSources provides sources) {
@@ -106,6 +107,7 @@ class AlbumScreenTest {
                     locationGranted = true,
                     coverCandidates = candidates,
                     onBack = { backs++ },
+                    shown = shown,
                 )
             }
         }
@@ -214,6 +216,21 @@ class AlbumScreenTest {
         assertEquals(1, backs)
         compose.activity.onBackPressedDispatcher.onBackPressed()
         assertEquals(2, backs)
+    }
+
+    @Test fun `hidden, it leaves back to others and keeps its cover`() {
+        useFakeImages()
+        var passedOn = 0
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.addCallback { passedOn++ } }
+        show(listOf(a, b, c), candidates = listOf(a.id, b.id), shown = false)
+        awaitTag("cover-a")
+        compose.activity.onBackPressedDispatcher.onBackPressed()
+        assertEquals(0, backs)
+        assertEquals(1, passedOn)
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(2_500)
+        assertTrue(exists("cover-a"))
+        assertFalse(exists("cover-b"))
     }
 
     @Test fun `tapping an item opens it without trash, and back returns to the album`() {

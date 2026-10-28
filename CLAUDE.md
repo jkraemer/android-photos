@@ -54,7 +54,8 @@ produces an unsigned APK.
   `ConnectionForm`; `PhotosApplication` owns the connection, the HTTP client
   and the caches,
   `VideoPage`. `MainActivity` is the composition
-  root; the detail view overlays the grid so the grid keeps its scroll state.
+  root; the detail view overlays the grid, and a hidden section (Library or
+  Albums) stays composed but unmeasured, so each grid keeps its scroll state.
 
 ## Constraints that shape the code
 

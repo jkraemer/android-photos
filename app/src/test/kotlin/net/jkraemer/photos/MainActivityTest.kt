@@ -11,6 +11,8 @@ import android.net.Uri
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
@@ -19,7 +21,9 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -29,6 +33,7 @@ import net.jkraemer.photos.immich.ImmichConnection
 import net.jkraemer.photos.media.MediaStoreRepository
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -41,13 +46,16 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** MediaStore with a camera roll of one photo, MediaStore id 1. */
-class OnePhotoMediaProvider : ContentProvider() {
+/** MediaStore with a camera roll of [photos] photos a day apart, MediaStore ids 1 (newest) to [photos]. */
+abstract class CameraRollProvider(private val photos: Int) : ContentProvider() {
     override fun onCreate() = true
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor =
         MatrixCursor(MediaStoreRepository.PROJECTION).apply {
-            addRow(arrayOf<Any?>(1L, FileColumns.MEDIA_TYPE_IMAGE, "image/jpeg", 1_792_000_000_000L, 1_792_000_000L, null))
+            for (id in 1L..photos) {
+                val takenMs = 1_792_000_000_000L - (id - 1) * 86_400_000L
+                addRow(arrayOf<Any?>(id, FileColumns.MEDIA_TYPE_IMAGE, "image/jpeg", takenMs, takenMs / 1000, null))
+            }
         }
 
     override fun getType(uri: Uri): String? = null
@@ -55,6 +63,11 @@ class OnePhotoMediaProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
 }
+
+class OnePhotoMediaProvider : CameraRollProvider(1)
+
+/** Enough photos to scroll through several screens at every zoom level. */
+class ManyPhotosMediaProvider : CameraRollProvider(300)
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -85,10 +98,10 @@ class MainActivityTest {
         assertTrue(Manifest.permission.INTERNET in info.requestedPermissions.orEmpty())
     }
 
-    /** Launches with full media access and a fake Immich server, stored as the connection when [connected]. */
-    private fun launch(connected: Boolean): ActivityScenario<MainActivity> {
+    /** Launches with full media access and the fake Immich [immich], stored as the connection when [connected]. */
+    private fun launch(connected: Boolean, immich: MockWebServer = fakeImmichServer()): ActivityScenario<MainActivity> {
         shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-        val immich = fakeImmichServer().also { server = it }
+        server = immich
         if (connected) ConnectionStore(app.noBackupFilesDir).save(ImmichConnection(immich.serverUrl(), "test-key"))
         return ActivityScenario.launch(MainActivity::class.java)
     }
@@ -98,6 +111,28 @@ class MainActivityTest {
     }
 
     private val albumsFile get() = File(app.filesDir, "immich/albums.json")
+
+    private fun awaitTag(tag: String) = compose.waitUntil(10_000) {
+        compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    /** The grid cells on screen, top-left to bottom-right. */
+    private fun visibleCells(): List<String> {
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        return compose.onAllNodes(SemanticsMatcher("is a cell") { it.config.getOrElseNullable(SemanticsProperties.TestTag) { null }?.startsWith("cell-") == true })
+            .fetchSemanticsNodes()
+            .filter { it.boundsInRoot.bottom > screen.top && it.boundsInRoot.top < screen.bottom }
+            .sortedWith(compareBy({ it.boundsInRoot.top }, { it.boundsInRoot.left }))
+            .map { it.config[SemanticsProperties.TestTag] }
+    }
+
+    /** Switches to Albums and back to the Library, as the user would with the pill. */
+    private fun visitAlbums() {
+        compose.onNodeWithTag("section-albums").performClick()
+        awaitText("Trip 2026")
+        compose.onNodeWithTag("section-library").performClick()
+        compose.waitForIdle()
+    }
 
     @Test fun `albums without a connection shows the form, and cancel returns to the library`() {
         launch(connected = false).use {
@@ -158,6 +193,39 @@ class MainActivityTest {
 
     @Test fun `the library shows without building the HTTP client while connected`() {
         showOnePhotoLibrary(connected = true).use { assertFalse(app.httpBuilt) }
+    }
+
+    @Test fun `the library keeps its scroll position while albums show`() {
+        useFakeImages()
+        Robolectric.setupContentProvider(ManyPhotosMediaProvider::class.java, MediaStore.AUTHORITY)
+        launch(connected = true).use {
+            awaitTag("cell-1")
+            compose.onNodeWithTag("grid").performScrollToIndex(150)
+            compose.waitForIdle()
+            val before = visibleCells()
+            assertTrue(before.isNotEmpty() && "cell-1" !in before)
+            visitAlbums()
+            assertEquals(before, visibleCells())
+        }
+    }
+
+    @Test fun `an open album keeps its scroll position while the library shows`() {
+        useFakeImages()
+        launch(connected = true, fakeImmichServer(bucket = dailyBucket(200))).use {
+            compose.onNodeWithTag("section-albums").performClick()
+            awaitText("Trip 2026")
+            compose.onNodeWithText("Trip 2026").performClick()
+            awaitTag("cell-asset-200")
+            compose.onNodeWithTag("grid").performScrollToIndex(80)
+            compose.waitForIdle()
+            val before = visibleCells()
+            assertTrue(before.isNotEmpty() && "cell-asset-200" !in before)
+            compose.onNodeWithTag("section-library").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithTag("section-albums").performClick()
+            compose.waitForIdle()
+            assertEquals(before, visibleCells())
+        }
     }
 
     @Test fun `cancel and back in the server form from the menu return to the album list`() {
