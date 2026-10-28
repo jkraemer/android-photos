@@ -43,8 +43,8 @@ class AlbumRepositoryTest {
     private lateinit var repository: AlbumRepository
     private val requests = mutableListOf<String>()
 
-    private val ownAsset = "ca982e34-a685-4cb8-9768-da50f8630d60"
-    private val otherUsersAsset = "22aab424-2001-4e5a-aa07-c48e88016bcc"
+    private val assetWithDetails = "ca982e34-a685-4cb8-9768-da50f8630d60"
+    private val assetWithoutDetails = "22aab424-2001-4e5a-aa07-c48e88016bcc"
     private val twin = LocalFile(7, "IMG_1234.JPG", 426571, Instant.parse("2026-10-15T13:14:22Z"))
 
     private fun fixture(name: String) = javaClass.getResource("/immich/$name")!!.readText()
@@ -62,7 +62,7 @@ class AlbumRepositoryTest {
                     path.startsWith("/api/timeline/buckets") -> fixture("buckets.json")
                     path.startsWith("/api/timeline/bucket") -> fixture("bucket.json")
                     path == "/api/search/metadata" -> lastSearchPage()
-                    path == "/api/assets/$ownAsset" -> firstSearchItem()
+                    path == "/api/assets/$assetWithDetails" -> firstSearchItem()
                     else -> return MockResponse().setResponseCode(404)
                 }
                 return MockResponse().setBody(body)
@@ -114,7 +114,7 @@ class AlbumRepositoryTest {
     @Test fun itemsGetTwinFromLocalFiles() = runBlocking {
         local.files = listOf(twin)
         val items = repository.albumItems("album-1").nonNull().first { it.any { i -> i.localTwin != null } }
-        assertEquals(7L, items.single { it.id == MediaId.Remote(ownAsset) }.localTwin)
+        assertEquals(7L, items.single { it.id == MediaId.Remote(assetWithDetails) }.localTwin)
     }
 
     @Test fun twinDisappearsOnMediaStoreChange() = runBlocking {
@@ -122,20 +122,20 @@ class AlbumRepositoryTest {
         val emissions = repository.albumItems("album-1").produceIn(this)
         try {
             val withTwin = withTimeout(10_000) { emissions.receiveUntil { items -> items?.any { it.localTwin == 7L } == true }!! }
-            assertEquals(MediaId.Remote(ownAsset), withTwin.single { it.localTwin == 7L }.id)
+            assertEquals(MediaId.Remote(assetWithDetails), withTwin.single { it.localTwin == 7L }.id)
             local.files = emptyList()
             local.changed.emit(Unit)
             val without = withTimeout(10_000) { emissions.receiveUntil { items -> items?.none { it.localTwin != null } == true }!! }
-            assertTrue(without.any { it.id == MediaId.Remote(ownAsset) })
-            assertNull(without.single { it.id == MediaId.Remote(ownAsset) }.localTwin)
+            assertTrue(without.any { it.id == MediaId.Remote(assetWithDetails) })
+            assertNull(without.single { it.id == MediaId.Remote(assetWithDetails) }.localTwin)
         } finally {
             emissions.cancel()
         }
     }
 
-    @Test fun otherUsersAssetsStayInAlbum() = runBlocking {
+    @Test fun assetsWithoutDetailsStayInAlbum() = runBlocking {
         val items = repository.albumItems("album-1").nonNull().first { it.size == 3 && storeDir.resolve("album-album-1.json").exists() }
-        val other = items.single { it.id == MediaId.Remote(otherUsersAsset) }
+        val other = items.single { it.id == MediaId.Remote(assetWithoutDetails) }
         assertNull(other.localTwin)
         assertEquals(MediaKind.VIDEO, other.kind)
         assertEquals("video/mp4", other.mimeType)
@@ -147,7 +147,7 @@ class AlbumRepositoryTest {
         local.files = listOf(twin)
         val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first() }
         assertEquals(3, items.size)
-        assertEquals(7L, items.single { it.id == MediaId.Remote(ownAsset) }.localTwin)
+        assertEquals(7L, items.single { it.id == MediaId.Remote(assetWithDetails) }.localTwin)
     }
 
     @Test fun unknownAlbumOfflineEmitsNull() = runBlocking {
@@ -158,13 +158,13 @@ class AlbumRepositoryTest {
     @Test fun detailsComeFromStoreWhenKnown() = runBlocking {
         repository.albumItems("album-1").nonNull().first { storeDir.resolve("album-album-1.json").exists() }
         requests.clear()
-        assertEquals("IMG_1234.JPG", repository.details(ownAsset).originalFileName)
+        assertEquals("IMG_1234.JPG", repository.details(assetWithDetails).originalFileName)
         assertTrue(requests.isEmpty())
     }
 
     @Test fun detailsFallBackToAssetEndpoint() = runBlocking {
-        assertEquals("IMG_1234.JPG", repository.details(ownAsset).originalFileName)
-        assertEquals(listOf("/api/assets/$ownAsset"), requests)
+        assertEquals("IMG_1234.JPG", repository.details(assetWithDetails).originalFileName)
+        assertEquals(listOf("/api/assets/$assetWithDetails"), requests)
     }
 
     @Test fun malformedAnswerKeepsStoredAlbums() = runBlocking {

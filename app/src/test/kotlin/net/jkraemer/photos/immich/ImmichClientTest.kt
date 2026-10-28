@@ -57,10 +57,10 @@ class ImmichClientTest {
         assertEquals("/api/timeline/bucket?albumId=album-1&timeBucket=2026-10-01", server.takeRequest().path)
     }
 
-    @Test fun ownAssetDetailsFollowsCursor() = runBlocking {
+    @Test fun albumAssetDetailsFollowsCursor() = runBlocking {
         respond(fixture("search.json"))
         respond(lastSearchPage())
-        val details = client.ownAssetDetails("album-1")
+        val details = client.albumAssetDetails("album-1")
         assertEquals(4, details.size)
         val first = server.takeRequest()
         assertEquals("/api/search/metadata", first.path)
@@ -71,7 +71,7 @@ class ImmichClientTest {
 
     @Test fun parsesAssetDetails() = runBlocking {
         respond(lastSearchPage())
-        val (plain, pixel) = client.ownAssetDetails("album-1")
+        val (plain, pixel) = client.albumAssetDetails("album-1")
         assertEquals("IMG_1234.JPG", plain.originalFileName)
         assertEquals("image/jpeg", plain.mimeType)
         assertEquals(426571L, plain.sizeBytes)
@@ -91,12 +91,12 @@ class ImmichClientTest {
 
     @Test fun parsesExposureFraction() = runBlocking {
         respond(lastSearchPage())
-        assertEquals(1.0 / 1058, client.ownAssetDetails("a")[1].exposureTimeSeconds!!, 1e-12)
+        assertEquals(1.0 / 1058, client.albumAssetDetails("a")[1].exposureTimeSeconds!!, 1e-12)
     }
 
     @Test fun parsesExposureDecimal() = runBlocking {
         respond(lastSearchPage().replace("1/1058", "0.5"))
-        assertEquals(0.5, client.ownAssetDetails("a")[1].exposureTimeSeconds!!, 0.0)
+        assertEquals(0.5, client.albumAssetDetails("a")[1].exposureTimeSeconds!!, 0.0)
     }
 
     @Test fun assetDetailsReadsOneAsset() = runBlocking {
@@ -123,7 +123,7 @@ class ImmichClientTest {
         assertTrue(failure { client.assetDetails("a") } is ImmichException)
 
         respond(lastSearchPage().replace("\"originalFileName\"", "\"fileName\""))
-        assertTrue(failure { client.ownAssetDetails("album-1") } is ImmichException)
+        assertTrue(failure { client.albumAssetDetails("album-1") } is ImmichException)
 
         respond("<html>")
         assertTrue(failure { client.albums() } is ImmichException)

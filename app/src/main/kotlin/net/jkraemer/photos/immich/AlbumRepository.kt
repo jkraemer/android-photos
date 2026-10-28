@@ -31,7 +31,7 @@ import org.json.JSONObject
 
 private const val TAG = "AlbumRepository"
 
-/** An album's members and the metadata of the user's own ones, as last fetched. */
+/** An album's members and the details metadata search found for them, as last fetched. */
 private data class AlbumData(val assets: List<ImmichAsset>, val details: List<ImmichAssetDetails>)
 
 /**
@@ -56,7 +56,7 @@ class AlbumRepository(
     fun albumItems(albumId: String): Flow<List<MediaItem>?> = channelFlow {
         val data = MutableStateFlow(readAlbum(albumId))
         launch {
-            refreshing { AlbumData(client.albumAssets(albumId), client.ownAssetDetails(albumId)) }?.let {
+            refreshing { AlbumData(client.albumAssets(albumId), client.albumAssetDetails(albumId)) }?.let {
                 writeAtomically(albumFile(albumId), albumDataToJson(it).toString())
                 data.value = it
             }
@@ -66,7 +66,7 @@ class AlbumRepository(
             .collect { send(it) }
     }.flowOn(Dispatchers.IO)
 
-    /** Details for the info panel: stored own-asset details, else GET /assets/{id}. */
+    /** Details for the info panel: the stored album details, else (none stored for the asset yet) GET /assets/{id}. */
     suspend fun details(assetId: String): ImmichAssetDetails =
         withContext(Dispatchers.IO) { storedDetails(assetId) } ?: client.assetDetails(assetId)
 

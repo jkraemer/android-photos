@@ -65,7 +65,7 @@ class MediaActionsTest {
     private val http = OkHttpClient.Builder().addNetworkInterceptor(ApiKeyInterceptor { connection }).build()
     private val client = ImmichClient(http) { connection }
     private val photoBytes = ByteArray(5000) { it.toByte() }
-    /** Asset ids whose details request fails, as for another user's photo the server keeps to itself. */
+    /** Asset ids whose details request fails, as for an asset deleted on the server meanwhile. */
     private val withoutDetails = mutableSetOf<String>()
     /** Asset ids whose details come with a taken time that is no timestamp. */
     private val unreadableDetails = mutableSetOf<String>()

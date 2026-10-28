@@ -52,7 +52,7 @@ suspend fun shareFile(item: MediaItem, client: ImmichClient, http: OkHttpClient,
     val serverName = try {
         client.assetDetails(assetId).originalFileName
     } catch (_: IOException) {
-        // Other users' photos may have no details to name the file by, or the server may not answer.
+        // Without an answer it can read, the file is named after the asset.
         null
     }
     // A name from the server never reaches outside the directory, nor names the directory itself.

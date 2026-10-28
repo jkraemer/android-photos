@@ -87,8 +87,11 @@ class ImmichClient(private val http: OkHttpClient, private val connection: () ->
         }
     }
 
-    /** File names, sizes and EXIF of the album's assets, from metadata search; membership comes from [albumAssets]. */
-    suspend fun ownAssetDetails(albumId: String): List<ImmichAssetDetails> {
+    /**
+     * File names, sizes and EXIF of the album's assets, other users' included,
+     * from metadata search; membership comes from [albumAssets].
+     */
+    suspend fun albumAssetDetails(albumId: String): List<ImmichAssetDetails> {
         val details = mutableListOf<ImmichAssetDetails>()
         var cursor: String? = null
         do {

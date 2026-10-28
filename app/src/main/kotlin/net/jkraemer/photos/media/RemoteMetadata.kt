@@ -39,8 +39,8 @@ class AlbumInfoSource(
 ) : InfoSource {
     override suspend fun metadata(item: MediaItem, withLocation: Boolean): MediaMetadata {
         if (localUriOf(item) != null) return library.metadata(item, withLocation)
-        // Offline, with no stored details (another user's photo), or with an
-        // answer it cannot read, the panel shows what the item itself knows rather than failing.
+        // Offline with no stored details, or with an answer it cannot read,
+        // the panel shows what the item itself knows rather than failing.
         return try {
             remoteMetadata(details((item.id as MediaId.Remote).assetId), item.durationMs)
         } catch (_: IOException) {
