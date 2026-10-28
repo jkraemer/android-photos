@@ -190,6 +190,24 @@ class AlbumRepositoryTest {
         assertEquals(storedJson, File(storeDir, "albums.json").readText())
     }
 
+    @Test fun failedWriteStillEmitsFreshAlbums() = runBlocking {
+        tmp.root.resolve("immich").writeText("a file where the store directory should be")
+        val emissions = withTimeout(10_000) { repository.albums().toList() }
+        assertEquals(listOf("Trip 2026", "Building Site", "Empty Album"), emissions.last()!!.map { it.name })
+    }
+
+    @Test fun failedWriteStillEmitsFreshItems() = runBlocking {
+        tmp.root.resolve("immich").writeText("a file where the store directory should be")
+        val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first { it.size == 3 } }
+        assertEquals(3, items.size)
+    }
+
+    @Test fun unreadableStoredFileCountsAsAbsent() = runBlocking {
+        server.shutdown()
+        File(storeDir, "albums.json").mkdirs() // a directory cannot be read as text
+        assertEquals(listOf(null), withTimeout(10_000) { repository.albums().toList() })
+    }
+
     @Test fun clearDropsStoredData() = runBlocking {
         repository.albums().toList()
         assertTrue(File(storeDir, "albums.json").exists())

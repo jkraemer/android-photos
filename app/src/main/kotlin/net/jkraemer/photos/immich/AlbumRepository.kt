@@ -70,7 +70,10 @@ class AlbumRepository(
     suspend fun details(assetId: String): ImmichAssetDetails =
         withContext(Dispatchers.IO) { storedDetails(assetId) } ?: client.assetDetails(assetId)
 
-    /** Drops all stored album data (on disconnect). */
+    /**
+     * Drops all stored album data (on disconnect). Callers must stop collecting the album flows first:
+     * an in-flight refresh would otherwise write its files again.
+     */
     fun clear() {
         storeDir.listFiles()?.forEach { it.delete() }
     }
@@ -118,14 +121,26 @@ class AlbumRepository(
         } catch (e: DateTimeParseException) {
             Log.i(TAG, "Ignoring unreadable ${file.name}: $e")
             null
+        } catch (e: IOException) {
+            Log.i(TAG, "Ignoring unreadable ${file.name}: $e")
+            null
         }
 
-    /** A crash mid-write leaves the old file in place. */
+    /**
+     * A crash mid-write leaves the old file in place. A write that fails is logged and skipped:
+     * the fresh data is still shown, it just is not stored.
+     */
     private fun writeAtomically(file: File, text: String) {
-        storeDir.mkdirs()
-        val temp = File(storeDir, file.name + ".tmp")
-        temp.writeText(text)
-        Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        var temp: File? = null
+        try {
+            storeDir.mkdirs()
+            temp = File.createTempFile("write-", ".tmp", storeDir)
+            temp.writeText(text)
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: IOException) {
+            Log.i(TAG, "Could not store ${file.name}: $e")
+            temp?.delete()
+        }
     }
 }
 
