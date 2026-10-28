@@ -1,0 +1,86 @@
+package net.jkraemer.photos.core
+
+import java.time.Duration
+import java.time.Instant
+
+data class ServerVersion(val major: Int, val minor: Int, val patch: Int) {
+    /** The album and metadata endpoints this app uses exist from 3.3 on. */
+    val isSupported: Boolean get() = major == 3 && minor >= 3
+
+    override fun toString() = "$major.$minor.$patch"
+}
+
+data class ImmichAlbum(
+    val id: String,
+    val name: String,
+    val assetCount: Int,
+    /** Capture time of the album's newest photo; null for an empty album. */
+    val newestAt: Instant?,
+    val coverAssetId: String?,
+)
+
+/** One album member as the album's timeline lists it (works for other users' photos too). */
+data class ImmichAsset(val id: String, val takenAt: Instant, val isImage: Boolean, val durationMs: Long)
+
+/** What Immich knows about one of the user's own assets (from metadata search). */
+data class ImmichAssetDetails(
+    val id: String,
+    val originalFileName: String,
+    val mimeType: String,
+    val sizeBytes: Long?,
+    val width: Int?,
+    val height: Int?,
+    val takenAt: Instant,
+    val make: String?,
+    val model: String?,
+    val lensModel: String?,
+    val focalLengthMm: Double?,
+    val fNumber: Double?,
+    val exposureTimeSeconds: Double?,
+    val iso: Int?,
+    val latitude: Double?,
+    val longitude: Double?,
+)
+
+/** A camera-roll file that may be an album asset's twin. */
+data class LocalFile(val mediaStoreId: Long, val displayName: String, val sizeBytes: Long, val takenAt: Instant)
+
+private val TWIN_TIME_TOLERANCE_MS = 1000L
+
+/** Newest photo first; empty albums last, by name. */
+fun albumsInDisplayOrder(albums: List<ImmichAlbum>): List<ImmichAlbum> =
+    albums.sortedWith(
+        compareByDescending<ImmichAlbum, Instant?>(nullsFirst()) { it.newestAt }.thenBy { it.name },
+    )
+
+/** The local file that is [details]: same name, same size, capture times within 1 s. */
+fun matchLocalTwin(details: ImmichAssetDetails, candidates: List<LocalFile>): LocalFile? =
+    candidates.firstOrNull {
+        it.displayName == details.originalFileName &&
+            it.sizeBytes == details.sizeBytes &&
+            Duration.between(it.takenAt, details.takenAt).abs().toMillis() <= TWIN_TIME_TOLERANCE_MS
+    }
+
+/** The album as MediaItems in timeline order, Remote ids, twins filled in from [twins] (asset id → MediaStore id). */
+fun albumItems(
+    assets: List<ImmichAsset>,
+    details: Map<String, ImmichAssetDetails>,
+    twins: Map<String, Long>,
+): List<MediaItem> =
+    assets.map {
+        MediaItem(
+            id = MediaId.Remote(it.id),
+            takenAt = it.takenAt,
+            kind = if (it.isImage) MediaKind.IMAGE else MediaKind.VIDEO,
+            mimeType = details[it.id]?.mimeType ?: if (it.isImage) "image/jpeg" else "video/mp4",
+            durationMs = it.durationMs,
+            localTwin = twins[it.id],
+        )
+    }.inTimelineOrder()
+
+/** The cover after [current] among [candidates] (album order), wrapping; [current] if it is the only one; null if none. */
+fun nextCover(candidates: List<MediaId>, current: MediaId?): MediaId? {
+    if (candidates.isEmpty()) return null
+    val at = candidates.indexOf(current)
+    return candidates[(at + 1) % candidates.size]
+}
