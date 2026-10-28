@@ -187,9 +187,9 @@ private fun exposureSeconds(text: String): Double? {
     }
 }
 
-private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
+internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
-private fun JSONObject.optStringOrNull(name: String) = if (isNull(name)) null else getString(name)
-private fun JSONObject.optIntOrNull(name: String) = if (isNull(name)) null else getInt(name)
-private fun JSONObject.optLongOrNull(name: String) = if (isNull(name)) null else getLong(name)
-private fun JSONObject.optDoubleOrNull(name: String) = if (isNull(name)) null else getDouble(name)
+internal fun JSONObject.optStringOrNull(name: String) = if (isNull(name)) null else getString(name)
+internal fun JSONObject.optIntOrNull(name: String) = if (isNull(name)) null else getInt(name)
+internal fun JSONObject.optLongOrNull(name: String) = if (isNull(name)) null else getLong(name)
+internal fun JSONObject.optDoubleOrNull(name: String) = if (isNull(name)) null else getDouble(name)
