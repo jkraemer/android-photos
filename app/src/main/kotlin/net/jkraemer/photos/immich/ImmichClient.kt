@@ -86,7 +86,7 @@ class ImmichClient(private val http: OkHttpClient, private val connection: () ->
         }
     }
 
-    /** Metadata of the user's own assets in the album; search does not see other users' photos. */
+    /** File names, sizes and EXIF of the album's assets, from metadata search; membership comes from [albumAssets]. */
     suspend fun ownAssetDetails(albumId: String): List<ImmichAssetDetails> {
         val details = mutableListOf<ImmichAssetDetails>()
         var cursor: String? = null

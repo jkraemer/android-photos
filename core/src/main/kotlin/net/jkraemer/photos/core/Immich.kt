@@ -22,7 +22,7 @@ data class ImmichAlbum(
 /** One album member as the album's timeline lists it (works for other users' photos too). */
 data class ImmichAsset(val id: String, val takenAt: Instant, val isImage: Boolean, val durationMs: Long)
 
-/** What Immich knows about one of the user's own assets (from metadata search). */
+/** What Immich knows about an asset's file and EXIF (from metadata search). */
 data class ImmichAssetDetails(
     val id: String,
     val originalFileName: String,

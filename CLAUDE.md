@@ -74,8 +74,10 @@ produces an unsigned APK.
 - **`INTERNET` serves the Immich server and the system geocoder.** On GrapheneOS an app without it
   gets `isPresent() == false` and "geocoding requires
   android.permission.INTERNET", even with the Geocoder setting on.
-- **Album membership comes from `/timeline/bucket`.** Metadata search sees
-  only the user's own assets, not those of albums shared with them.
+- **Album membership comes from `/timeline/bucket`; search only adds
+  details.** The timeline is what Immich's own album view uses; metadata
+  search (`filter.albumIds`, `withExif`) supplies file names, sizes and EXIF
+  for local-twin matching and the info panel.
 - **Timeline bucket timestamps are UTC without a zone suffix.**
 - **The API key is added per hop by a network interceptor**, only for the
   configured server's origin: from the request's `ImmichConnection` tag (a
