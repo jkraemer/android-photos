@@ -29,6 +29,7 @@ import net.jkraemer.photos.immich.ImmichConnection
 import net.jkraemer.photos.media.MediaStoreRepository
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -139,6 +140,24 @@ class MainActivityTest {
             compose.onNodeWithTag("section-library").assertDoesNotExist()
             compose.onNodeWithTag("section-albums").assertDoesNotExist()
         }
+    }
+
+    /** Launches into the one-photo Library and waits for its cell. */
+    private fun showOnePhotoLibrary(connected: Boolean): ActivityScenario<MainActivity> {
+        useFakeImages()
+        Robolectric.setupContentProvider(OnePhotoMediaProvider::class.java, MediaStore.AUTHORITY)
+        return launch(connected).also {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("cell-1")).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+        }
+    }
+
+    @Test fun `the library shows without building the HTTP client`() {
+        showOnePhotoLibrary(connected = false).use { assertFalse(app.httpBuilt) }
+    }
+
+    @Test fun `the library shows without building the HTTP client while connected`() {
+        showOnePhotoLibrary(connected = true).use { assertFalse(app.httpBuilt) }
     }
 
     @Test fun `cancel and back in the server form from the menu return to the album list`() {

@@ -11,9 +11,9 @@ import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichAssetDetails
 import net.jkraemer.photos.core.ServerVersion
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -40,7 +40,7 @@ private const val SEARCH_PAGE_SIZE = 1000
  * interceptor: every request is tagged with the connection it is meant for,
  * whose key the interceptor adds, so [check] can try a connection that is not stored yet.
  */
-class ImmichClient(private val http: OkHttpClient, private val connection: () -> ImmichConnection?) {
+class ImmichClient(private val http: Call.Factory, private val connection: () -> ImmichConnection?) {
 
     suspend fun check(candidate: ImmichConnection): ConnectionCheck = withContext(Dispatchers.IO) {
         if (candidate.serverUrl.toHttpUrlOrNull() == null) return@withContext ConnectionCheck.Unreachable

@@ -16,6 +16,7 @@ import net.jkraemer.photos.immich.ImmichConnection
 import net.jkraemer.photos.immich.MediaStoreLocalFiles
 import net.jkraemer.photos.media.ApiKeyInterceptor
 import net.jkraemer.photos.media.MediaSources
+import okhttp3.Call
 import okhttp3.OkHttpClient
 
 /**
@@ -30,9 +31,13 @@ class PhotosApplication : Application() {
     /** The Immich connection in use, null while none is set up; the connection form changes it. */
     val connection: MutableStateFlow<ImmichConnection?> by lazy { MutableStateFlow(connectionStore.load()) }
 
-    val http: OkHttpClient by lazy {
+    private val httpClient = lazy {
         OkHttpClient.Builder().addNetworkInterceptor(ApiKeyInterceptor { connection.value }).build()
     }
+    val http: OkHttpClient by httpClient
+
+    /** Whether [http] exists yet; building it (TLS setup included) is left until a server request needs it. */
+    internal val httpBuilt get() = httpClient.isInitialized()
 
     // Opens its directory only when the first server video plays.
     private val cachedVideoData by lazy {
@@ -44,8 +49,11 @@ class PhotosApplication : Application() {
         CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(OkHttpDataSource.Factory(http))
     }
 
-    /** Talks to whichever server [connection] holds; checking a new connection needs none stored. */
-    val immichClient: ImmichClient by lazy { ImmichClient(http) { connection.value } }
+    /**
+     * Talks to whichever server [connection] holds; checking a new connection needs none stored.
+     * It builds [http] with its first request, not before.
+     */
+    val immichClient: ImmichClient by lazy { ImmichClient(Call.Factory { http.newCall(it) }) { connection.value } }
 
     val albumRepository: AlbumRepository by lazy {
         AlbumRepository(immichClient, MediaStoreLocalFiles(contentResolver), File(filesDir, "immich"))
@@ -53,7 +61,7 @@ class PhotosApplication : Application() {
 
     /** Where items load from while [current] is the connection: without one, server-only items load nothing. */
     fun mediaSources(current: ImmichConnection?) = MediaSources(
-        immichClient.takeIf { current != null },
+        if (current != null) immichClient else null,
         DataSource.Factory { cachedVideoData.createDataSource() },
     )
 
