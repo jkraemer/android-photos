@@ -6,6 +6,11 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
 import java.time.Instant
+import java.util.Collections
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.MediaId
@@ -62,6 +67,8 @@ class MediaActionsTest {
     private val photoBytes = ByteArray(5000) { it.toByte() }
     /** Asset ids whose details request fails, as for another user's photo the server keeps to itself. */
     private val withoutDetails = mutableSetOf<String>()
+    /** File names the server reports, by asset id; IMG_4661.HEIC for the others. */
+    private val fileNames = mutableMapOf<String, String>()
 
     /**
      * FileProvider caches its roots in a static map for the life of the JVM,
@@ -79,6 +86,8 @@ class MediaActionsTest {
                 return when {
                     request.getHeader("x-api-key") != "test-key" -> MockResponse().setResponseCode(401)
                     path.endsWith("/original") && path.contains("/broken/") -> MockResponse().setResponseCode(500)
+                    path.endsWith("/original") && path.contains("/slow/") ->
+                        MockResponse().setBody(Buffer().write(photoBytes)).setBodyDelay(500, TimeUnit.MILLISECONDS)
                     path.endsWith("/original") && path.contains("/cut/") ->
                         MockResponse().setBody(Buffer().write(photoBytes)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
                     path.endsWith("/original") -> MockResponse().setBody(Buffer().write(photoBytes))
@@ -94,7 +103,7 @@ class MediaActionsTest {
     @After fun stop() = server.shutdown()
 
     private fun details(assetId: String) = """
-        {"id": "$assetId", "originalFileName": "IMG_4661.HEIC", "originalMimeType": "image/heic",
+        {"id": "$assetId", "originalFileName": "${fileNames[assetId] ?: "IMG_4661.HEIC"}", "originalMimeType": "image/heic",
          "fileCreatedAt": "2026-10-13T04:29:57.294Z", "exifInfo": {}}
     """.trimIndent()
 
@@ -126,6 +135,36 @@ class MediaActionsTest {
             Uri.parse("content://net.jkraemer.photos.files/shared/abc.jpg"),
             send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
         )
+    }
+
+    @Test fun `a server file name that names no file falls back to the asset id`() {
+        for (name in listOf("..", "", "photos/..")) {
+            fileNames["abc"] = name
+            val send = share(remoteItem("abc", Instant.EPOCH))
+            assertEquals(
+                name,
+                Uri.parse("content://net.jkraemer.photos.files/shared/abc.jpg"),
+                send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
+            )
+        }
+    }
+
+    @Test fun `a share asked for while one is downloading is ignored`() = runBlocking {
+        val shares = Collections.synchronizedList(mutableListOf<Intent>())
+        val scope = CoroutineScope(Dispatchers.IO)
+        val share: suspend () -> Unit = { shares += shareFile(remoteItem("slow", Instant.EPOCH), client, http, context) }
+        val first = startShare(scope, null, share)
+        // The first download is under way before the second share is asked for.
+        while (server.requestCount < 2) delay(10)
+        val second = startShare(scope, first, share)
+        second.join()
+        first.join()
+        assertEquals(1, shares.size)
+        val paths = (1..server.requestCount).map { server.takeRequest().path }
+        assertEquals(listOf("/api/assets/slow", "/api/assets/slow/original"), paths)
+        // Once it is done, the next share starts.
+        startShare(scope, first, share).join()
+        assertEquals(2, shares.size)
     }
 
     @Test fun `a refused download throws`() {

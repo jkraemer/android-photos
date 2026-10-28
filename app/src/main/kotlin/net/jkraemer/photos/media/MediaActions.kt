@@ -10,7 +10,10 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.MediaId
@@ -47,20 +50,22 @@ private const val FILE_PROVIDER_AUTHORITY = "net.jkraemer.photos.files"
 suspend fun shareFile(item: MediaItem, client: ImmichClient, http: OkHttpClient, context: Context): Intent {
     if (localUriOf(item) != null) return shareIntent(item)
     val assetId = (item.id as MediaId.Remote).assetId
-    val name = try {
+    val serverName = try {
         client.assetDetails(assetId).originalFileName
     } catch (_: IOException) {
         // Other users' photos may have no details to name the file by, or the server may not answer.
         null
     } catch (_: JSONException) {
         null
-    } ?: "$assetId.${MimeTypeMap.getSingleton().getExtensionFromMimeType(item.mimeType) ?: "bin"}"
+    }
+    // A name from the server never reaches outside the directory, nor names the directory itself.
+    val name = serverName?.let { File(it).name }?.takeUnless { it.isBlank() || it.all { c -> c == '.' } }
+        ?: "$assetId.${MimeTypeMap.getSingleton().getExtensionFromMimeType(item.mimeType) ?: "bin"}"
     val file = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "shared")
         dir.listFiles()?.forEach { it.delete() }
         dir.mkdirs()
-        // A name from the server never reaches outside the directory.
-        val file = File(dir, File(name).name)
+        val file = File(dir, name)
         try {
             http.newCall(Request.Builder().url(client.originalUrl(assetId)).build()).execute().use { response ->
                 if (!response.isSuccessful) throw ImmichException("original of $assetId: HTTP ${response.code}")
@@ -74,6 +79,14 @@ suspend fun shareFile(item: MediaItem, client: ImmichClient, http: OkHttpClient,
     }
     return shareIntent(FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, file), item.mimeType)
 }
+
+/**
+ * Starts [share] in [scope] unless the [running] one is still going, which is
+ * then returned instead. Shares download into the same directory, so two at
+ * once would delete or overwrite each other's file; a double tap starts one.
+ */
+fun startShare(scope: CoroutineScope, running: Job?, share: suspend () -> Unit): Job =
+    running?.takeIf { it.isActive } ?: scope.launch { share() }
 
 /**
  * Asks the system to move [item] to its trash (purged after about 30 days).

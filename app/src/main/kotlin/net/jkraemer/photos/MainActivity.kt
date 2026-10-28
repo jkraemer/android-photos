@@ -41,7 +41,7 @@ import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import java.io.IOException
 import java.time.ZoneId
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.LocationAsk
@@ -59,6 +59,7 @@ import net.jkraemer.photos.media.mapIntent
 import net.jkraemer.photos.media.localUriOf
 import net.jkraemer.photos.media.shareFile
 import net.jkraemer.photos.media.shareIntent
+import net.jkraemer.photos.media.startShare
 import net.jkraemer.photos.media.trashRequest
 import net.jkraemer.photos.ui.PermissionGate
 import net.jkraemer.photos.ui.detail.DetailActions
@@ -175,15 +176,19 @@ class MainActivity : ComponentActivity() {
     // the new timeline and the detail view moves on to the neighbour.
     private val confirmTrash = registerForActivityResult(StartIntentSenderForResult()) {}
 
+    /** The share downloading a server-only item's original, if one is. */
+    private var shareJob: Job? = null
+
     private val detailActions = object : DetailActions {
         override fun share(item: MediaItem) {
             if (localUriOf(item) != null) {
                 startActivity(shareIntent(item))
                 return
             }
-            // A server-only item's original is downloaded first, off the main thread.
+            // A server-only item's original is downloaded first, off the main
+            // thread; a share asked for meanwhile is ignored.
             val app = application as PhotosApplication
-            lifecycleScope.launch {
+            shareJob = startShare(lifecycleScope, shareJob) {
                 try {
                     val client = app.immichClient ?: throw ImmichException("No Immich connection")
                     startActivity(shareFile(item, client, app.http, this@MainActivity))
