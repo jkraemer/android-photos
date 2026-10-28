@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -38,12 +39,15 @@ import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import java.io.IOException
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.LocationAsk
 import net.jkraemer.photos.core.MediaAccess
 import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.immich.ImmichException
 import net.jkraemer.photos.media.GeocoderPlaceNames
 import net.jkraemer.photos.media.LocalMediaSources
 import net.jkraemer.photos.media.MediaStoreMetadataSource
@@ -52,6 +56,8 @@ import net.jkraemer.photos.media.MediaThumbnailFetcher
 import net.jkraemer.photos.media.MediaThumbnailKeyer
 import net.jkraemer.photos.media.MlKitTextRecognizer
 import net.jkraemer.photos.media.mapIntent
+import net.jkraemer.photos.media.localUriOf
+import net.jkraemer.photos.media.shareFile
 import net.jkraemer.photos.media.shareIntent
 import net.jkraemer.photos.media.trashRequest
 import net.jkraemer.photos.ui.PermissionGate
@@ -171,10 +177,23 @@ class MainActivity : ComponentActivity() {
 
     private val detailActions = object : DetailActions {
         override fun share(item: MediaItem) {
-            startActivity(shareIntent(item))
+            if (localUriOf(item) != null) {
+                startActivity(shareIntent(item))
+                return
+            }
+            // A server-only item's original is downloaded first, off the main thread.
+            val app = application as PhotosApplication
+            lifecycleScope.launch {
+                try {
+                    val client = app.immichClient ?: throw ImmichException("No Immich connection")
+                    startActivity(shareFile(item, client, app.http, this@MainActivity))
+                } catch (_: IOException) {
+                    Toast.makeText(this@MainActivity, "Couldn't download the photo", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
-        override fun trash(item: MediaItem) {
+        override val trash: ((MediaItem) -> Unit)? = { item ->
             confirmTrash.launch(IntentSenderRequest.Builder(trashRequest(contentResolver, item)).build())
         }
 

@@ -69,6 +69,7 @@ import coil3.request.ImageRequest
 import coil3.request.Options
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
@@ -88,11 +89,15 @@ import net.jkraemer.photos.media.MediaSources
 import net.jkraemer.photos.media.MediaThumbnail
 import net.jkraemer.photos.media.MediaThumbnailKeyer
 import net.jkraemer.photos.media.TextRecognizer
+import net.jkraemer.photos.media.localUriOf
 
 /** What the detail view's buttons do with the item on screen. */
 interface DetailActions {
     fun share(item: MediaItem)
-    fun trash(item: MediaItem)
+
+    /** Moves the item to the trash; null where items cannot be trashed, which hides the button. */
+    val trash: ((MediaItem) -> Unit)?
+
     fun showOnMap(point: GeoPoint)
 
     /** The info panel settled open; the place to ask for the location permission. */
@@ -121,6 +126,9 @@ private const val PANEL_DISTANCE_FRACTION = 0.15f
 // The photo's share of the screen while the panel is out: its height in portrait, its width in landscape.
 private const val PHOTO_SHARE_WITH_PANEL = 0.45f
 private const val PHOTO_SHARE_WITH_PANEL_LANDSCAPE = 0.5f
+
+// Zoomed in past this share of the way to the maximum, a server-only photo loads its full-size image.
+private const val DEEP_ZOOM_FRACTION = 0.5f
 
 /** Saves the open item by its key, which a Bundle can hold. */
 private val MediaIdSaver = Saver<MediaId, String>(save = { it.key }, restore = MediaId::ofKey)
@@ -385,8 +393,10 @@ fun DetailScreen(
                 IconButton(onClick = { actions.share(current) }) {
                     Icon(Icons.Filled.Share, contentDescription = "Share", tint = Color.White)
                 }
-                IconButton(onClick = { actions.trash(current) }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White)
+                actions.trash?.let { trash ->
+                    IconButton(onClick = { trash(current) }) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White)
+                    }
                 }
             }
             // The panel takes the film strip's place while it is out.
@@ -407,8 +417,17 @@ fun DetailScreen(
 @Composable
 private fun PhotoPage(item: MediaItem, isCurrent: Boolean, onTap: () -> Unit, onZoomChange: (Boolean) -> Unit) {
     val zoomState = rememberZoomableImageState(rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 8f)))
+    // The server's preview is screen-sized; zoomed in far, a server-only
+    // photo switches to the full-size image and keeps it from then on.
+    var fullSize by remember(item.id) { mutableStateOf(false) }
+    if (localUriOf(item) == null) {
+        LaunchedEffect(zoomState, item.id) {
+            snapshotFlow { (zoomState.zoomableState.zoomFraction ?: 0f) > DEEP_ZOOM_FRACTION }.first { it }
+            fullSize = true
+        }
+    }
     ZoomableAsyncImage(
-        model = photoRequest(LocalContext.current, LocalMediaSources.current, item, LocalDensity.current),
+        model = photoRequest(LocalContext.current, LocalMediaSources.current, item, LocalDensity.current, fullSize),
         contentDescription = null,
         state = zoomState,
         onClick = { onTap() },
@@ -428,21 +447,30 @@ private fun PhotoPage(item: MediaItem, isCurrent: Boolean, onTap: () -> Unit, on
 
 /**
  * The image of [item] (the full-size file on the phone, else the server's
- * preview), showing the film strip's thumbnail from the memory cache until it
- * loads: scrubbing the strip passes photos faster than they decode, and the
- * view would otherwise stay black.
+ * preview, or its full-size image when [fullSize]), showing a smaller image
+ * from the memory cache until it loads: the film strip's thumbnail, as
+ * scrubbing the strip passes photos faster than they decode and the view
+ * would otherwise stay black; for the full-size image the preview on screen.
  */
-internal fun photoRequest(context: Context, sources: MediaSources, item: MediaItem, density: Density): ImageRequest =
-    ImageRequest.Builder(context)
-        .data(sources.photo(item, fullSize = false))
-        .placeholderMemoryCacheKey(memoryCacheKey(stripThumbnail(sources, item, density), Options(context)))
+internal fun photoRequest(
+    context: Context,
+    sources: MediaSources,
+    item: MediaItem,
+    density: Density,
+    fullSize: Boolean = false,
+): ImageRequest {
+    val placeholder = if (fullSize) sources.photo(item, fullSize = false) else stripThumbnail(sources, item, density)
+    return ImageRequest.Builder(context)
+        .data(sources.photo(item, fullSize))
+        .placeholderMemoryCacheKey(memoryCacheKey(placeholder, Options(context)))
         .build()
+}
 
-/** Coil's memory cache key of a thumbnail: a server thumbnail is cached under its URL. */
-private fun memoryCacheKey(thumbnail: Any?, options: Options): String? = when (thumbnail) {
+/** Coil's memory cache key of an image model: a server image is cached under its URL. */
+private fun memoryCacheKey(model: Any?, options: Options): String? = when (model) {
     null -> null
-    is MediaThumbnail -> MediaThumbnailKeyer().key(thumbnail, options)
-    else -> thumbnail.toString()
+    is MediaThumbnail -> MediaThumbnailKeyer().key(model, options)
+    else -> model.toString()
 }
 
 /** Shows or hides the status and navigation bars along with the view's own UI. */

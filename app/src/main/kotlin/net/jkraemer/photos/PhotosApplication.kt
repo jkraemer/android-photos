@@ -36,9 +36,12 @@ class PhotosApplication : Application() {
         CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(OkHttpDataSource.Factory(http))
     }
 
+    /** The client for the stored connection, null without one. */
+    val immichClient: ImmichClient? by lazy { connection?.let { stored -> ImmichClient(http) { stored } } }
+
     val mediaSources: MediaSources by lazy {
         MediaSources(
-            connection?.let { stored -> ImmichClient(http) { stored } },
+            immichClient,
             DataSource.Factory { cachedVideoData.createDataSource() },
         )
     }

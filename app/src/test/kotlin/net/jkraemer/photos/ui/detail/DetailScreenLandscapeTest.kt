@@ -34,7 +34,7 @@ class DetailScreenLandscapeTest {
     private val items = (1L..20L).map { item(it, start.plusSeconds(3600 * it)) }
     private val noActions = object : DetailActions {
         override fun share(item: MediaItem) {}
-        override fun trash(item: MediaItem) {}
+        override val trash: ((MediaItem) -> Unit)? = {}
         override fun showOnMap(point: GeoPoint) {}
         override fun panelOpened() {}
         override fun showLocation() {}

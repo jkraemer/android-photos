@@ -28,6 +28,8 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import coil3.ColorImage
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import java.time.Instant
 import java.time.ZoneId
@@ -70,7 +72,7 @@ class DetailScreenTest {
     private val closed = mutableListOf<MediaId?>()
     private val noActions = object : DetailActions {
         override fun share(item: MediaItem) {}
-        override fun trash(item: MediaItem) {}
+        override val trash: ((MediaItem) -> Unit)? = {}
         override fun showOnMap(point: GeoPoint) {}
         override fun panelOpened() {}
         override fun showLocation() {}
@@ -92,7 +94,7 @@ class DetailScreenTest {
     private val openedLinks = mutableListOf<String>()
     private val recordingActions = object : DetailActions {
         override fun share(item: MediaItem) { shared += item.mediaStoreId!! }
-        override fun trash(item: MediaItem) { trashed += item.mediaStoreId!! }
+        override val trash: ((MediaItem) -> Unit)? = { trashed += it.mediaStoreId!! }
         override fun showOnMap(point: GeoPoint) { shownOnMap += point }
         override fun panelOpened() { panelOpenings++ }
         override fun showLocation() { showLocationTaps++ }
@@ -546,7 +548,7 @@ class DetailScreenTest {
 
     private val albumSources = MediaSources(ImmichClient(OkHttpClient()) { ImmichConnection("https://immich.areca.cx", "secret-key") })
 
-    private fun openAlbum(id: String, sources: MediaSources = albumSources) {
+    private fun openAlbum(id: String, sources: MediaSources = albumSources, actions: DetailActions = noActions) {
         compose.setContent {
             CompositionLocalProvider(LocalMediaSources provides sources) {
                 DetailScreen(
@@ -554,7 +556,7 @@ class DetailScreenTest {
                     MediaId.Remote(id),
                     labels,
                     onClose = { closed += it },
-                    actions = noActions,
+                    actions = actions,
                     info = FakeInfoSource(),
                     text = FakeTextRecognizer(),
                     locationGranted = true,
@@ -588,5 +590,37 @@ class DetailScreenTest {
         compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(start.plusSeconds(3600)))
         assertEquals(emptyList<MediaId?>(), closed)
         assertTrue(requested().toString(), "https://immich.areca.cx/api/assets/abc/thumbnail?size=preview" in requested())
+    }
+
+    @Test fun `without a trash action there is no delete button`() {
+        items = listOf(remoteItem("abc", start))
+        openAlbum("abc", actions = object : DetailActions by noActions {
+            override val trash: ((MediaItem) -> Unit)? = null
+        })
+        compose.onNodeWithContentDescription("Share").assertExists()
+        compose.onNodeWithContentDescription("Delete").assertDoesNotExist()
+    }
+
+    @Test fun `zooming deep into a server-only photo loads its full-size image and stays zoomed`() {
+        val preview = "https://immich.areca.cx/api/assets/abc/thumbnail?size=preview"
+        val fullsize = "https://immich.areca.cx/api/assets/abc/thumbnail?size=fullsize"
+        // The full-size image is larger than the preview, as on the server.
+        useFakeImages(requests = requests, images = mapOf(fullsize to ColorImage(0xFF808080.toInt(), width = 1600, height = 1200)))
+        items = listOf(remoteItem("aaa", start), remoteItem("abc", start.plusSeconds(3600)))
+        openAlbum("abc")
+        assertTrue(requested().toString(), fullsize !in requested())
+
+        compose.onNodeWithTag("pager").performTouchInput { doubleClick() }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        val request = synchronized(requests) { requests.last { it.data == fullsize } }
+        assertEquals(MemoryCache.Key(preview), request.placeholderMemoryCacheKey)
+
+        // Still zoomed after the swap: a swipe pans instead of paging to the older photo.
+        compose.onNodeWithTag("pager").performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("pager").performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(start.plusSeconds(3600)))
     }
 }
