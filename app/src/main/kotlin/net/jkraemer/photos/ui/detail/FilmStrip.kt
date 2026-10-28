@@ -135,11 +135,11 @@ fun FilmStrip(items: List<MediaItem>, pagerState: PagerState, modifier: Modifier
 }
 
 /** The thumbnail the strip shows for [item]; the detail view reuses it while a photo loads. */
-internal fun stripThumbnail(sources: MediaSources, item: MediaItem, density: Density): Any =
+internal fun stripThumbnail(sources: MediaSources, item: MediaItem, density: Density): Any? =
     sources.thumbnail(item, thumbnailSizePx(with(density) { SLOT_HEIGHT.roundToPx() }))
 
 @Composable
-private fun Thumbnail(thumbnail: Any, id: String, modifier: Modifier) {
+private fun Thumbnail(thumbnail: Any?, id: String, modifier: Modifier) {
     AsyncImage(
         model = thumbnail,
         contentDescription = null,

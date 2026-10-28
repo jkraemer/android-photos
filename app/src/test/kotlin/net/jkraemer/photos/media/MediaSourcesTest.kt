@@ -65,4 +65,19 @@ class MediaSourcesTest {
         assertEquals(MediaThumbnail(Uri.parse("content://media/external/images/media/5"), 256), libraryOnly.thumbnail(local, 256))
         assertEquals(Uri.parse("content://media/external/images/media/5"), libraryOnly.photo(local, fullSize = true))
     }
+
+    @Test fun `without a server, a server-only item loads nothing`() {
+        val libraryOnly = MediaSources(null)
+        assertNull(libraryOnly.thumbnail(remote, 256))
+        assertNull(libraryOnly.photo(remote, fullSize = false))
+        assertNull(libraryOnly.video(remoteVideo))
+    }
+
+    @Test fun `a grid cell of a server-only item keeps the small thumbnail`() =
+        assertEquals("https://immich.areca.cx/api/assets/abc/thumbnail?size=thumbnail", sources.thumbnail(remote, 448))
+
+    @Test fun `a screen-sized thumbnail of a server-only item is the preview`() {
+        assertEquals("https://immich.areca.cx/api/assets/abc/thumbnail?size=preview", sources.thumbnail(remoteVideo, 2944))
+        assertEquals(MediaThumbnail(Uri.parse("content://media/external/images/media/5"), 2944), sources.thumbnail(local, 2944))
+    }
 }

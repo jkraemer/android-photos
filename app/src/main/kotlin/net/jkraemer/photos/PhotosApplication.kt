@@ -24,7 +24,7 @@ class PhotosApplication : Application() {
     /** The stored Immich connection, null until one is set up. */
     val connection: ImmichConnection? by lazy { ConnectionStore(noBackupFilesDir).load() }
 
-    val http: OkHttpClient by lazy { OkHttpClient.Builder().addInterceptor(ApiKeyInterceptor { connection }).build() }
+    val http: OkHttpClient by lazy { OkHttpClient.Builder().addNetworkInterceptor(ApiKeyInterceptor { connection }).build() }
 
     // Opens its directory only when the first server video plays.
     private val cachedVideoData by lazy {

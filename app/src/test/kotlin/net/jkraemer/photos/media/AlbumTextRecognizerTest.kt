@@ -1,6 +1,7 @@
 package net.jkraemer.photos.media
 
 import android.graphics.Bitmap
+import coil3.asImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Size
@@ -16,6 +17,7 @@ import net.jkraemer.photos.useFakeImages
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +52,15 @@ class AlbumTextRecognizerTest {
         assertFalse(request.allowHardware)
         assertEquals(SizeResolver(Size(3000, 3000)), request.sizeResolver)
         assertEquals(listOf(1440 to 1080), read.map { it.width to it.height })
+        assertEquals(Bitmap.Config.ARGB_8888, read.single().config)
+    }
+
+    @Test fun `the preview stays intact in Coil's cache after reading`() = runBlocking {
+        val cached = Bitmap.createBitmap(1440, 1080, Bitmap.Config.RGB_565)
+        useFakeImages(requests = requests, image = cached.asImage())
+        recognizer.recognise(remoteItem("abc", at))
+        assertFalse(cached.isRecycled)
+        assertNotSame(cached, read.single())
         assertEquals(Bitmap.Config.ARGB_8888, read.single().config)
     }
 }

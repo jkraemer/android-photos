@@ -546,9 +546,9 @@ class DetailScreenTest {
 
     private val albumSources = MediaSources(ImmichClient(OkHttpClient()) { ImmichConnection("https://immich.areca.cx", "secret-key") })
 
-    private fun openAlbum(id: String) {
+    private fun openAlbum(id: String, sources: MediaSources = albumSources) {
         compose.setContent {
-            CompositionLocalProvider(LocalMediaSources provides albumSources) {
+            CompositionLocalProvider(LocalMediaSources provides sources) {
                 DetailScreen(
                     items,
                     MediaId.Remote(id),
@@ -570,6 +570,13 @@ class DetailScreenTest {
         items = listOf(remoteItem("abc", start))
         openAlbum("abc")
         assertTrue(requested().toString(), "https://immich.areca.cx/api/assets/abc/thumbnail?size=preview" in requested())
+    }
+
+    @Test fun `a server-only album photo without a server shows an empty page`() {
+        items = listOf(remoteItem("abc", start))
+        openAlbum("abc", MediaSources(null))
+        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(start))
+        assertTrue(requested().toString(), requested().none { it is String })
     }
 
     @Test fun `an album photo whose phone copy goes away stays on screen from the server`() {

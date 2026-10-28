@@ -44,12 +44,14 @@ class MlKitTextRecognizer(private val resolver: ContentResolver) : TextRecognize
     }
 
     /** The photo upright (ImageDecoder applies EXIF orientation), scaled down. */
-    private fun decode(uri: Uri): Bitmap =
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+    private fun decode(uri: Uri): Bitmap {
+        val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val (width, height) = scaledToLongEdge(info.size.width, info.size.height, LONG_EDGE)
             decoder.setTargetSize(width, height)
-        }.inArgb8888()
+        }
+        return decoded.inArgb8888().also { if (it !== decoded) decoded.recycle() }
+    }
 }
 
 /**
@@ -75,6 +77,7 @@ class AlbumTextRecognizer(
             is SuccessResult -> result.image
             is ErrorResult -> throw IOException("No preview of ${item.id.key}", result.throwable)
         }
+        // The preview's bitmap belongs to Coil's memory cache: copied when need be, never recycled.
         return withContext(Dispatchers.Default) { readText(preview.toBitmap().inArgb8888()) }
     }
 }
@@ -92,8 +95,6 @@ private suspend fun mlKitText(bitmap: Bitmap): String {
     }
 }
 
-/** The format ML Kit prefers. */
-private fun Bitmap.inArgb8888(): Bitmap {
-    if (config == Bitmap.Config.ARGB_8888) return this
-    return copy(Bitmap.Config.ARGB_8888, false).also { recycle() }
-}
+/** This bitmap, or a copy of it, in the format ML Kit prefers. */
+private fun Bitmap.inArgb8888(): Bitmap =
+    if (config == Bitmap.Config.ARGB_8888) this else copy(Bitmap.Config.ARGB_8888, false)

@@ -51,6 +51,8 @@ import net.jkraemer.photos.media.thumbnailSizePx
 fun VideoPage(item: MediaItem, isCurrentPage: Boolean, uiVisible: Boolean, onUiVisibleChange: (Boolean) -> Unit) {
     var playing by remember(item.id) { mutableStateOf(false) }
     val sources = LocalMediaSources.current
+    // Null for a server-only video without a server: the poster area stays, Play is off.
+    val video = sources.video(item)
     LaunchedEffect(isCurrentPage) {
         if (!isCurrentPage) playing = false
     }
@@ -70,7 +72,7 @@ fun VideoPage(item: MediaItem, isCurrentPage: Boolean, uiVisible: Boolean, onUiV
             .clickable(interactionSource = null, indication = null) { onUiVisibleChange(!uiVisible) }
             .testTag("video-page"),
     ) {
-        if (playing) {
+        if (playing && video != null) {
             val context = LocalContext.current
             val player = remember {
                 ExoPlayer.Builder(context)
@@ -85,7 +87,7 @@ fun VideoPage(item: MediaItem, isCurrentPage: Boolean, uiVisible: Boolean, onUiV
                     )
                     .build()
                     .apply {
-                        setMediaItem(PlayerMediaItem.fromUri(sources.video(item)))
+                        setMediaItem(PlayerMediaItem.fromUri(video))
                         volume = 1f
                         prepare()
                         play()
@@ -123,6 +125,7 @@ fun VideoPage(item: MediaItem, isCurrentPage: Boolean, uiVisible: Boolean, onUiV
             )
             FilledIconButton(
                 onClick = { playing = true },
+                enabled = video != null,
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = 0.5f)),
                 modifier = Modifier.align(Alignment.Center).size(72.dp).testTag("play"),
             ) {

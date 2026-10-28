@@ -25,7 +25,7 @@ class ImmichClientTest {
     @Before fun start() {
         server.start()
         connection = ImmichConnection(server.url("/").toString().trimEnd('/'), "test-key")
-        client = ImmichClient(OkHttpClient(), { connection })
+        client = ImmichClient(OkHttpClient.Builder().addNetworkInterceptor(ApiKeyInterceptor { connection }).build(), { connection })
     }
 
     @After fun stop() = server.shutdown()
@@ -152,12 +152,22 @@ class ImmichClientTest {
     }
 
     @Test fun checkSendsTheCandidateKeyThroughTheKeyInterceptor() = runBlocking {
-        val shared = OkHttpClient.Builder().addInterceptor(ApiKeyInterceptor { connection }).build()
+        val shared = OkHttpClient.Builder().addNetworkInterceptor(ApiKeyInterceptor { connection }).build()
         server.enqueue(MockResponse().setBody("""{"major":3,"minor":3,"patch":5}"""))
         server.enqueue(MockResponse().setBody("[]"))
         assertEquals(ConnectionCheck.Ok, ImmichClient(shared, { connection }).check(connection.copy(apiKey = "new-key")))
         assertEquals("new-key", server.takeRequest().getHeader("x-api-key"))
         assertEquals("new-key", server.takeRequest().getHeader("x-api-key"))
+    }
+
+    @Test fun keyStaysBehindOnARedirectToAnotherHost() = runBlocking {
+        val elsewhere = MockWebServer().apply { start() }
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", elsewhere.url("/login").toString()))
+        elsewhere.enqueue(MockResponse().setBody("[]"))
+        assertEquals(emptyList<Any>(), client.albums())
+        assertEquals("test-key", server.takeRequest().getHeader("x-api-key"))
+        assertNull(elsewhere.takeRequest().getHeader("x-api-key"))
+        elsewhere.shutdown()
     }
 
     @Test fun malformedServerUrlIsUnreachable() = runBlocking {

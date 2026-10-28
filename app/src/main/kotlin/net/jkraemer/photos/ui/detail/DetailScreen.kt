@@ -439,8 +439,11 @@ internal fun photoRequest(context: Context, sources: MediaSources, item: MediaIt
         .build()
 
 /** Coil's memory cache key of a thumbnail: a server thumbnail is cached under its URL. */
-private fun memoryCacheKey(thumbnail: Any, options: Options): String =
-    if (thumbnail is MediaThumbnail) MediaThumbnailKeyer().key(thumbnail, options) else thumbnail.toString()
+private fun memoryCacheKey(thumbnail: Any?, options: Options): String? = when (thumbnail) {
+    null -> null
+    is MediaThumbnail -> MediaThumbnailKeyer().key(thumbnail, options)
+    else -> thumbnail.toString()
+}
 
 /** Shows or hides the status and navigation bars along with the view's own UI. */
 @Composable

@@ -35,7 +35,9 @@ private const val SEARCH_PAGE_SIZE = 1000
 
 /**
  * Reads albums, album membership and asset metadata from an Immich server.
- * Every request carries the key itself, so [check] can try a connection that is not stored yet.
+ * [http] must carry [net.jkraemer.photos.media.ApiKeyInterceptor] as a network
+ * interceptor: every request is tagged with the connection it is meant for,
+ * whose key the interceptor adds, so [check] can try a connection that is not stored yet.
  */
 class ImmichClient(private val http: OkHttpClient, private val connection: () -> ImmichConnection?) {
 
@@ -115,11 +117,11 @@ class ImmichClient(private val http: OkHttpClient, private val connection: () ->
     private fun requireConnection() = connection() ?: throw ImmichException("No Immich connection")
 
     private fun get(c: ImmichConnection, path: String) =
-        Request.Builder().url(c.serverUrl + path).header("x-api-key", c.apiKey).build()
+        Request.Builder().url(c.serverUrl + path).tag(ImmichConnection::class.java, c).build()
 
     private fun post(path: String, json: String): Request {
         val c = requireConnection()
-        return Request.Builder().url(c.serverUrl + path).header("x-api-key", c.apiKey)
+        return Request.Builder().url(c.serverUrl + path).tag(ImmichConnection::class.java, c)
             .post(json.toRequestBody("application/json".toMediaType())).build()
     }
 
