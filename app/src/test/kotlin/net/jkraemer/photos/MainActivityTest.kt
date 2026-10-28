@@ -1,10 +1,19 @@
 package net.jkraemer.photos
 
 import android.Manifest
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Looper
+import android.provider.MediaStore
+import android.provider.MediaStore.Files.FileColumns
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,6 +26,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichConnection
+import net.jkraemer.photos.media.MediaStoreRepository
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertNull
@@ -24,10 +34,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+
+/** MediaStore with a camera roll of one photo, MediaStore id 1. */
+class OnePhotoMediaProvider : ContentProvider() {
+    override fun onCreate() = true
+
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor =
+        MatrixCursor(MediaStoreRepository.PROJECTION).apply {
+            addRow(arrayOf<Any?>(1L, FileColumns.MEDIA_TYPE_IMAGE, "image/jpeg", 1_792_000_000_000L, 1_792_000_000L, null))
+        }
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -103,6 +129,34 @@ class MainActivityTest {
         }
     }
 
+    @Test fun `the switch is hidden while a library photo is open`() {
+        useFakeImages()
+        Robolectric.setupContentProvider(OnePhotoMediaProvider::class.java, MediaStore.AUTHORITY)
+        launch(connected = false).use {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("cell-1")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("section-library").assertIsDisplayed()
+            compose.onNodeWithTag("cell-1").performClick()
+            compose.onNodeWithTag("section-library").assertDoesNotExist()
+            compose.onNodeWithTag("section-albums").assertDoesNotExist()
+        }
+    }
+
+    @Test fun `cancel and back in the server form from the menu return to the album list`() {
+        launch(connected = true).use { scenario ->
+            compose.onNodeWithTag("section-albums").performClick()
+            awaitText("Trip 2026")
+            compose.onNodeWithContentDescription("More").performClick()
+            compose.onNodeWithText("Immich server…").performClick()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("Trip 2026").assertIsDisplayed()
+            compose.onNodeWithContentDescription("More").performClick()
+            compose.onNodeWithText("Immich server…").performClick()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithText("Trip 2026").assertIsDisplayed()
+            compose.onNodeWithTag("section-albums").assertIsSelected()
+        }
+    }
+
     @Test fun `disconnect clears the stored albums and the connection, and returns to the library`() {
         launch(connected = true).use {
             compose.onNodeWithTag("section-albums").performClick()
@@ -111,7 +165,11 @@ class MainActivityTest {
             compose.onNodeWithContentDescription("More").performClick()
             compose.onNodeWithText("Immich server…").performClick()
             compose.onNodeWithText("Disconnect").performClick()
-            compose.waitUntil(10_000) { !albumsFile.exists() && ConnectionStore(app.noBackupFilesDir).load() == null }
+            // Nothing on screen changes, so the condition itself runs the main looper, where the disconnect continues.
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                !albumsFile.exists() && ConnectionStore(app.noBackupFilesDir).load() == null
+            }
             compose.onNodeWithTag("section-library").assertIsSelected()
             compose.onNodeWithText("Trip 2026").assertDoesNotExist()
         }

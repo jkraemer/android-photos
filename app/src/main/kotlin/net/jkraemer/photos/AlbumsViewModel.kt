@@ -2,12 +2,16 @@ package net.jkraemer.photos
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.immich.AlbumRepository
 import net.jkraemer.photos.immich.ConnectionStore
@@ -34,33 +38,64 @@ class AlbumsViewModel(
 
     private var loading: Job? = null
 
+    /** Saves and disconnects still running; serialised, and no load starts while one is. */
+    private val changes = Mutex()
+    private var pendingChanges = 0
+
     /** Shows the stored list, then refreshes it from the server; the Albums screen asks each time it appears. */
     fun loadAlbums() {
-        if (activeConnection.value == null || loading?.isActive == true) return
+        // A cancelled load still runs until its request returns; it counts until it has finished.
+        if (activeConnection.value == null || pendingChanges > 0 || loading?.isCompleted == false) return
         loading = viewModelScope.launch {
             repository.albums().collect { albums -> if (albums != null) _albums.value = albums }
         }
     }
 
+    /**
+     * Stores [c] and loads its albums. Another server's stored albums are
+     * dropped first, so they never show as the new server's.
+     */
     fun save(c: ImmichConnection) {
-        store.save(c)
-        // Another server's list must not finish loading under the new one.
+        val otherServer = activeConnection.value?.let { it.serverUrl != c.serverUrl } == true
         loading?.cancel()
-        activeConnection.value = c
+        if (otherServer) _albums.value = null
+        change {
+            loading?.cancelAndJoin()
+            withContext(Dispatchers.IO) {
+                if (otherServer) repository.clear()
+                store.save(c)
+            }
+            activeConnection.value = c
+        }
     }
 
     /**
-     * Forgets the server and its stored albums. The load is stopped first:
-     * a refresh still running would store its list again after the clear.
+     * Forgets the server and its stored albums. The connection goes at once,
+     * so no new load can start; the running one is stopped before the clear,
+     * since it would store its list again after it.
      */
     fun disconnect() {
-        viewModelScope.launch {
+        activeConnection.value = null
+        loading?.cancel()
+        _albums.value = null
+        _openAlbumId.value = null
+        change {
+            withContext(Dispatchers.IO) { store.clear() }
             loading?.cancelAndJoin()
-            repository.clear()
-            store.clear()
-            _albums.value = null
-            _openAlbumId.value = null
-            activeConnection.value = null
+            withContext(Dispatchers.IO) { repository.clear() }
+        }
+    }
+
+    /** Runs [block] after any earlier change, then loads the albums of the connection it leaves. */
+    private fun change(block: suspend () -> Unit) {
+        pendingChanges++
+        viewModelScope.launch {
+            try {
+                changes.withLock { block() }
+            } finally {
+                pendingChanges--
+            }
+            loadAlbums()
         }
     }
 

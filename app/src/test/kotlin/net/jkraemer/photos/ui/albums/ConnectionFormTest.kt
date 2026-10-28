@@ -1,6 +1,7 @@
 package net.jkraemer.photos.ui.albums
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -83,6 +84,19 @@ class ConnectionFormTest {
         compose.onNodeWithText("Disconnect").performClick()
         compose.onNodeWithText("Cancel").performClick()
         assertEquals(listOf("disconnect", "cancel"), events)
+    }
+
+    @Test fun `recreation keeps the typed URL but not the key, which stays out of saved state`() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            ConnectionForm(null, onCheck = { checked += it; ConnectionCheck.Unreachable }, onSaved = {}, onDisconnect = null, onCancel = {})
+        }
+        compose.onNodeWithText("Server URL").performTextInput("https://immich.areca.cx")
+        compose.onNodeWithText("API key").performTextInput("secret-key")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Connect").performClick()
+        compose.waitUntil(5_000) { checked.isNotEmpty() }
+        assertEquals(listOf(ImmichConnection("https://immich.areca.cx", "")), checked)
     }
 
     @Test fun `without a stored connection there is nothing to disconnect`() {

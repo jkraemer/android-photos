@@ -46,7 +46,8 @@ fun ConnectionForm(
     onCancel: () -> Unit,
 ) {
     var url by rememberSaveable { mutableStateOf(initial?.serverUrl.orEmpty()) }
-    var key by rememberSaveable { mutableStateOf(initial?.apiKey.orEmpty()) }
+    // Not saveable: saved state leaves the app's no-backup storage, which is the only place for the key.
+    var key by remember { mutableStateOf(initial?.apiKey.orEmpty()) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     // Not saveable: a check cut short by rotation must not leave Connect disabled.
     var checking by remember { mutableStateOf(false) }
