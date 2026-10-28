@@ -45,8 +45,9 @@ class MediaStoreMetadataSource internal constructor(
         },
     )
 
+    /** Reads [item]'s file on the phone: a Library item or an album item's twin. */
     suspend fun read(item: MediaItem, withLocation: Boolean): MediaMetadata = withContext(Dispatchers.IO) {
-        val uri = contentUriOf(item)
+        val uri = localUriOf(item)!!
         var relativePath: String? = null
         val base = resolver.query(uri, PROJECTION, null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null

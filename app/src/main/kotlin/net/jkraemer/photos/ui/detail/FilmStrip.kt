@@ -36,8 +36,8 @@ import kotlinx.coroutines.launch
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.centredItem
 import net.jkraemer.photos.core.stripScrollFor
-import net.jkraemer.photos.media.MediaThumbnail
-import net.jkraemer.photos.media.contentUriOf
+import net.jkraemer.photos.media.LocalMediaSources
+import net.jkraemer.photos.media.MediaSources
 import net.jkraemer.photos.media.thumbnailSizePx
 
 private val SLOT_WIDTH = 36.dp
@@ -66,6 +66,7 @@ private enum class Lead {
 fun FilmStrip(items: List<MediaItem>, pagerState: PagerState, modifier: Modifier = Modifier) {
     val pitchPx = with(LocalDensity.current) { (SLOT_WIDTH + SLOT_GAP).toPx() }
     val density = LocalDensity.current
+    val sources = LocalMediaSources.current
     val stripState = rememberLazyListState(initialFirstVisibleItemIndex = pagerState.currentPage)
     val scope = rememberCoroutineScope()
     var lead by remember { mutableStateOf(Lead.PAGER) }
@@ -113,7 +114,7 @@ fun FilmStrip(items: List<MediaItem>, pagerState: PagerState, modifier: Modifier
                         .then(if (isCurrent) Modifier.border(2.dp, Color.White).testTag("strip-current") else Modifier),
                 ) {
                     Thumbnail(
-                        stripThumbnail(items[index], density),
+                        stripThumbnail(sources, items[index], density),
                         items[index].id.key,
                         Modifier.size(SLOT_WIDTH, SLOT_HEIGHT).clickable {
                             lead = Lead.TAP
@@ -134,11 +135,11 @@ fun FilmStrip(items: List<MediaItem>, pagerState: PagerState, modifier: Modifier
 }
 
 /** The thumbnail the strip shows for [item]; the detail view reuses it while a photo loads. */
-internal fun stripThumbnail(item: MediaItem, density: Density): MediaThumbnail =
-    MediaThumbnail(contentUriOf(item), thumbnailSizePx(with(density) { SLOT_HEIGHT.roundToPx() }))
+internal fun stripThumbnail(sources: MediaSources, item: MediaItem, density: Density): Any =
+    sources.thumbnail(item, thumbnailSizePx(with(density) { SLOT_HEIGHT.roundToPx() }))
 
 @Composable
-private fun Thumbnail(thumbnail: MediaThumbnail, id: String, modifier: Modifier) {
+private fun Thumbnail(thumbnail: Any, id: String, modifier: Modifier) {
     AsyncImage(
         model = thumbnail,
         contentDescription = null,

@@ -1,11 +1,21 @@
 package net.jkraemer.photos.media
 
 import android.content.ContentResolver
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.net.Uri
+import coil3.imageLoader
+import coil3.request.ErrorResult
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.size.Precision
+import coil3.toBitmap
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
@@ -30,25 +40,60 @@ private const val LONG_EDGE = 3000
  */
 class MlKitTextRecognizer(private val resolver: ContentResolver) : TextRecognizer {
     override suspend fun recognise(item: MediaItem): String = withContext(Dispatchers.Default) {
-        val image = InputImage.fromBitmap(decode(item), 0)
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { client ->
-            val text = suspendCancellableCoroutine { result ->
-                client.process(image)
-                    .addOnSuccessListener { result.resume(it.text) }
-                    .addOnFailureListener { result.resumeWithException(it) }
-            }
-            cleanRecognisedText(text)
-        }
+        mlKitText(decode(localUriOf(item)!!))
     }
 
-    /** The photo upright (ImageDecoder applies EXIF orientation), scaled down, in the format ML Kit prefers. */
-    private fun decode(item: MediaItem): Bitmap {
-        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, contentUriOf(item))) { decoder, info, _ ->
+    /** The photo upright (ImageDecoder applies EXIF orientation), scaled down. */
+    private fun decode(uri: Uri): Bitmap =
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val (width, height) = scaledToLongEdge(info.size.width, info.size.height, LONG_EDGE)
             decoder.setTargetSize(width, height)
+        }.inArgb8888()
+}
+
+/**
+ * Reads text in an album: a photo on the phone like the Library does, a
+ * server-only photo from the preview the detail view shows, which Coil has
+ * cached by then. [readText] is ML Kit outside of tests.
+ */
+class AlbumTextRecognizer(
+    private val library: TextRecognizer,
+    private val context: Context,
+    private val sources: MediaSources,
+    private val readText: suspend (Bitmap) -> String = ::mlKitText,
+) : TextRecognizer {
+    override suspend fun recognise(item: MediaItem): String {
+        if (localUriOf(item) != null) return library.recognise(item)
+        val request = ImageRequest.Builder(context)
+            .data(sources.photo(item, fullSize = false))
+            .allowHardware(false)
+            .size(LONG_EDGE, LONG_EDGE)
+            .precision(Precision.INEXACT)
+            .build()
+        val preview = when (val result = context.imageLoader.execute(request)) {
+            is SuccessResult -> result.image
+            is ErrorResult -> throw IOException("No preview of ${item.id.key}", result.throwable)
         }
-        if (bitmap.config == Bitmap.Config.ARGB_8888) return bitmap
-        return bitmap.copy(Bitmap.Config.ARGB_8888, false).also { bitmap.recycle() }
+        return withContext(Dispatchers.Default) { readText(preview.toBitmap().inArgb8888()) }
     }
+}
+
+/** The text ML Kit finds in [bitmap], cleaned up for the panel. */
+private suspend fun mlKitText(bitmap: Bitmap): String {
+    val image = InputImage.fromBitmap(bitmap, 0)
+    return TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { client ->
+        val text = suspendCancellableCoroutine { result ->
+            client.process(image)
+                .addOnSuccessListener { result.resume(it.text) }
+                .addOnFailureListener { result.resumeWithException(it) }
+        }
+        cleanRecognisedText(text)
+    }
+}
+
+/** The format ML Kit prefers. */
+private fun Bitmap.inArgb8888(): Bitmap {
+    if (config == Bitmap.Config.ARGB_8888) return this
+    return copy(Bitmap.Config.ARGB_8888, false).also { recycle() }
 }

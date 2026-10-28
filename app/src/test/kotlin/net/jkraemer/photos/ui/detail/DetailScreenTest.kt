@@ -1,6 +1,7 @@
 package net.jkraemer.photos.ui.detail
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import coil3.request.ImageRequest
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -38,10 +40,16 @@ import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.mediaStoreId
+import net.jkraemer.photos.immich.ImmichClient
+import net.jkraemer.photos.immich.ImmichConnection
 import net.jkraemer.photos.item
+import net.jkraemer.photos.media.LocalMediaSources
+import net.jkraemer.photos.media.MediaSources
 import net.jkraemer.photos.media.TextRecognizer
 import net.jkraemer.photos.pixelMetadata
+import net.jkraemer.photos.remoteItem
 import net.jkraemer.photos.useFakeImages
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -69,7 +77,9 @@ class DetailScreenTest {
         override fun openLink(uri: String) {}
     }
 
-    @Before fun images() = useFakeImages()
+    private val requests = mutableListOf<ImageRequest>()
+
+    @Before fun images() = useFakeImages(requests = requests)
 
     private var items by mutableStateOf(hourly)
 
@@ -532,5 +542,44 @@ class DetailScreenTest {
         compose.onNodeWithTag("info-location").assertDoesNotExist()
         compose.onNodeWithTag("info-show-location").performClick()
         assertEquals(1, showLocationTaps)
+    }
+
+    private val albumSources = MediaSources(ImmichClient(OkHttpClient()) { ImmichConnection("https://immich.areca.cx", "secret-key") })
+
+    private fun openAlbum(id: String) {
+        compose.setContent {
+            CompositionLocalProvider(LocalMediaSources provides albumSources) {
+                DetailScreen(
+                    items,
+                    MediaId.Remote(id),
+                    labels,
+                    onClose = { closed += it },
+                    actions = noActions,
+                    info = FakeInfoSource(),
+                    text = FakeTextRecognizer(),
+                    locationGranted = true,
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun requested() = synchronized(requests) { requests.map { it.data } }
+
+    @Test fun `a server-only album photo opens from its preview`() {
+        items = listOf(remoteItem("abc", start))
+        openAlbum("abc")
+        assertTrue(requested().toString(), "https://immich.areca.cx/api/assets/abc/thumbnail?size=preview" in requested())
+    }
+
+    @Test fun `an album photo whose phone copy goes away stays on screen from the server`() {
+        val older = remoteItem("aaa", start)
+        items = listOf(older, remoteItem("abc", start.plusSeconds(3600), localTwin = 7))
+        openAlbum("abc")
+        items = listOf(older, remoteItem("abc", start.plusSeconds(3600)))
+        compose.waitForIdle()
+        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(start.plusSeconds(3600)))
+        assertEquals(emptyList<MediaId?>(), closed)
+        assertTrue(requested().toString(), "https://immich.areca.cx/api/assets/abc/thumbnail?size=preview" in requested())
     }
 }

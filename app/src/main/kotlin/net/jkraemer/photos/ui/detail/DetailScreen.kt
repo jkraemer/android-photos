@@ -83,9 +83,11 @@ import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.MediaMetadata
 import net.jkraemer.photos.core.neighbourAfterRemoval
 import net.jkraemer.photos.core.panelOpenAfterDrag
+import net.jkraemer.photos.media.LocalMediaSources
+import net.jkraemer.photos.media.MediaSources
+import net.jkraemer.photos.media.MediaThumbnail
 import net.jkraemer.photos.media.MediaThumbnailKeyer
 import net.jkraemer.photos.media.TextRecognizer
-import net.jkraemer.photos.media.contentUriOf
 
 /** What the detail view's buttons do with the item on screen. */
 interface DetailActions {
@@ -406,7 +408,7 @@ fun DetailScreen(
 private fun PhotoPage(item: MediaItem, isCurrent: Boolean, onTap: () -> Unit, onZoomChange: (Boolean) -> Unit) {
     val zoomState = rememberZoomableImageState(rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 8f)))
     ZoomableAsyncImage(
-        model = photoRequest(LocalContext.current, item, LocalDensity.current),
+        model = photoRequest(LocalContext.current, LocalMediaSources.current, item, LocalDensity.current),
         contentDescription = null,
         state = zoomState,
         onClick = { onTap() },
@@ -425,15 +427,20 @@ private fun PhotoPage(item: MediaItem, isCurrent: Boolean, onTap: () -> Unit, on
 }
 
 /**
- * The full-size image of [item], showing the film strip's thumbnail from the
- * memory cache until it loads: scrubbing the strip passes photos faster than
- * they decode, and the view would otherwise stay black.
+ * The image of [item] (the full-size file on the phone, else the server's
+ * preview), showing the film strip's thumbnail from the memory cache until it
+ * loads: scrubbing the strip passes photos faster than they decode, and the
+ * view would otherwise stay black.
  */
-internal fun photoRequest(context: Context, item: MediaItem, density: Density): ImageRequest =
+internal fun photoRequest(context: Context, sources: MediaSources, item: MediaItem, density: Density): ImageRequest =
     ImageRequest.Builder(context)
-        .data(contentUriOf(item))
-        .placeholderMemoryCacheKey(MediaThumbnailKeyer().key(stripThumbnail(item, density), Options(context)))
+        .data(sources.photo(item, fullSize = false))
+        .placeholderMemoryCacheKey(memoryCacheKey(stripThumbnail(sources, item, density), Options(context)))
         .build()
+
+/** Coil's memory cache key of a thumbnail: a server thumbnail is cached under its URL. */
+private fun memoryCacheKey(thumbnail: Any, options: Options): String =
+    if (thumbnail is MediaThumbnail) MediaThumbnailKeyer().key(thumbnail, options) else thumbnail.toString()
 
 /** Shows or hides the status and navigation bars along with the view's own UI. */
 @Composable

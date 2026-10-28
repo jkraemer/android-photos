@@ -8,13 +8,16 @@ import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.mediaStoreId
 
 /**
- * The item's URI in its own collection. Trash requests reject the generic
- * Files URI, so images and videos each need their collection's URI.
+ * The MediaStore content URI of a local item or a remote item's twin; null
+ * when only the server has it. The URI is in the item's own collection:
+ * trash requests reject the generic Files URI.
  */
-fun contentUriOf(item: MediaItem): Uri = ContentUris.withAppendedId(
-    when (item.kind) {
-        MediaKind.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        MediaKind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-    },
-    item.mediaStoreId!!,
-)
+fun localUriOf(item: MediaItem): Uri? = item.mediaStoreId?.let {
+    ContentUris.withAppendedId(
+        when (item.kind) {
+            MediaKind.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            MediaKind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        },
+        it,
+    )
+}

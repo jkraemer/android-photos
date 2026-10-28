@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
+import coil3.disk.DiskCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import java.time.ZoneId
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
@@ -42,6 +45,7 @@ import net.jkraemer.photos.core.LocationAsk
 import net.jkraemer.photos.core.MediaAccess
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.media.GeocoderPlaceNames
+import net.jkraemer.photos.media.LocalMediaSources
 import net.jkraemer.photos.media.MediaStoreMetadataSource
 import net.jkraemer.photos.media.MediaStoreRepository
 import net.jkraemer.photos.media.MediaThumbnailFetcher
@@ -55,6 +59,7 @@ import net.jkraemer.photos.ui.detail.DetailActions
 import net.jkraemer.photos.ui.detail.DetailScreen
 import net.jkraemer.photos.ui.detail.InfoSource
 import net.jkraemer.photos.ui.grid.GridScreen
+import okio.Path.Companion.toOkioPath
 
 /** Composition root: wires the MediaStore repository and the permission gate. */
 class MainActivity : ComponentActivity() {
@@ -82,12 +87,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         refreshAccess()
+        val app = application as PhotosApplication
         setContent {
             setSingletonImageLoaderFactory { context ->
                 ImageLoader.Builder(context)
                     .components {
                         add(MediaThumbnailFetcher.Factory())
                         add(MediaThumbnailKeyer())
+                        add(OkHttpNetworkFetcherFactory(callFactory = { app.http }))
+                    }
+                    // Only server images reach the disk cache; MediaStore files are already on the phone.
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(context.cacheDir.resolve("image_cache").toOkioPath())
+                            .maxSizeBytes(PhotosApplication.IMAGE_CACHE_BYTES)
+                            .build()
                     }
                     .build()
             }
@@ -109,7 +123,7 @@ class MainActivity : ComponentActivity() {
                                 initializer { PhotosViewModel(MediaStoreRepository(this[APPLICATION_KEY]!!.contentResolver)) }
                             },
                         )
-                        PhotosScreen(viewModel)
+                        CompositionLocalProvider(LocalMediaSources provides app.mediaSources) { PhotosScreen(viewModel) }
                     }
                 }
             }

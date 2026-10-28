@@ -54,11 +54,11 @@ class MediaStoreRepositoryTest {
         val t = Instant.EPOCH
         assertEquals(
             "content://media/external/images/media/7",
-            contentUriOf(MediaItem(MediaId.Local(7), t, MediaKind.IMAGE, "image/jpeg", 0)).toString(),
+            localUriOf(MediaItem(MediaId.Local(7), t, MediaKind.IMAGE, "image/jpeg", 0)).toString(),
         )
         assertEquals(
             "content://media/external/video/media/7",
-            contentUriOf(MediaItem(MediaId.Local(7), t, MediaKind.VIDEO, "video/mp4", 0)).toString(),
+            localUriOf(MediaItem(MediaId.Local(7), t, MediaKind.VIDEO, "video/mp4", 0)).toString(),
         )
     }
 

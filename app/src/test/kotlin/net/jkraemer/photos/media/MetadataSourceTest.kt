@@ -153,7 +153,7 @@ class MetadataSourceTest {
         val video = MediaItem(MediaId.Local(8), Instant.EPOCH, MediaKind.VIDEO, "video/mp4", 0)
         // What the real retriever throws for a file that is gone.
         ShadowMediaMetadataRetriever.addException(
-            DataSource.toDataSource(context, contentUriOf(video)),
+            DataSource.toDataSource(context, localUriOf(video)!!),
             IllegalArgumentException("setDataSource failed"),
         )
         val m = runBlocking { MediaStoreMetadataSource(context.contentResolver, context).read(video, withLocation = false) }

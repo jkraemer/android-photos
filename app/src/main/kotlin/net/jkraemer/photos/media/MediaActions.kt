@@ -13,7 +13,7 @@ import net.jkraemer.photos.core.geoUri
 fun shareIntent(item: MediaItem): Intent = Intent.createChooser(
     Intent(Intent.ACTION_SEND)
         .setType(item.mimeType)
-        .putExtra(Intent.EXTRA_STREAM, contentUriOf(item))
+        .putExtra(Intent.EXTRA_STREAM, localUriOf(item))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
     null,
 )
@@ -24,7 +24,7 @@ fun shareIntent(item: MediaItem): Intent = Intent.createChooser(
  * dialog; that dialog is the app's delete confirmation.
  */
 fun trashRequest(resolver: ContentResolver, item: MediaItem): PendingIntent =
-    MediaStore.createTrashRequest(resolver, listOf(contentUriOf(item)), true)
+    MediaStore.createTrashRequest(resolver, listOf(localUriOf(item)!!), true)
 
 /** Opens [point] in whichever maps app handles `geo:` links. */
 fun mapIntent(point: GeoPoint): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(geoUri(point)))

@@ -66,8 +66,7 @@ import net.jkraemer.photos.core.VisibleCell
 import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.core.formatDuration
 import net.jkraemer.photos.core.newestFullyVisible
-import net.jkraemer.photos.media.MediaThumbnail
-import net.jkraemer.photos.media.contentUriOf
+import net.jkraemer.photos.media.LocalMediaSources
 import net.jkraemer.photos.media.thumbnailSizePx
 
 /**
@@ -260,7 +259,7 @@ private fun Cell(item: MediaItem, level: ZoomLevel, thumbnailPx: Int, onClick: (
             .testTag("cell-${item.id.key}"),
     ) {
         AsyncImage(
-            model = MediaThumbnail(contentUriOf(item), thumbnailPx),
+            model = LocalMediaSources.current.thumbnail(item, thumbnailPx),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
