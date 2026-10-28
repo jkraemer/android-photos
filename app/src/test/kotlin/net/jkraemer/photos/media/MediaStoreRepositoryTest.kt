@@ -6,8 +6,10 @@ import java.time.Instant
 import kotlin.system.measureTimeMillis
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.mediaStoreId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,8 +30,8 @@ class MediaStoreRepositoryTest {
         )
         assertEquals(
             listOf(
-                MediaItem(7, Instant.ofEpochMilli(1_792_000_000_000), MediaKind.IMAGE, "image/jpeg", 0),
-                MediaItem(8, Instant.ofEpochSecond(1_792_000_100), MediaKind.VIDEO, "video/mp4", 4200),
+                MediaItem(MediaId.Local(7), Instant.ofEpochMilli(1_792_000_000_000), MediaKind.IMAGE, "image/jpeg", 0),
+                MediaItem(MediaId.Local(8), Instant.ofEpochSecond(1_792_000_100), MediaKind.VIDEO, "video/mp4", 4200),
             ),
             items,
         )
@@ -40,7 +42,7 @@ class MediaStoreRepositoryTest {
             arrayOf(2L, FileColumns.MEDIA_TYPE_IMAGE, "image/jpeg", 2_000L, 1L, null),
             arrayOf(1L, FileColumns.MEDIA_TYPE_IMAGE, "image/jpeg", 1_000L, 1L, null),
         )
-        assertEquals(listOf(1L, 2L), items.map { it.id })
+        assertEquals(listOf(1L, 2L), items.map { it.mediaStoreId })
     }
 
     @Test fun `selection pins the camera folder and drops DNG`() {
@@ -52,11 +54,11 @@ class MediaStoreRepositoryTest {
         val t = Instant.EPOCH
         assertEquals(
             "content://media/external/images/media/7",
-            contentUriOf(MediaItem(7, t, MediaKind.IMAGE, "image/jpeg", 0)).toString(),
+            contentUriOf(MediaItem(MediaId.Local(7), t, MediaKind.IMAGE, "image/jpeg", 0)).toString(),
         )
         assertEquals(
             "content://media/external/video/media/7",
-            contentUriOf(MediaItem(7, t, MediaKind.VIDEO, "video/mp4", 0)).toString(),
+            contentUriOf(MediaItem(MediaId.Local(7), t, MediaKind.VIDEO, "video/mp4", 0)).toString(),
         )
     }
 

@@ -105,7 +105,7 @@ fun FilmStrip(items: List<MediaItem>, pagerState: PagerState, modifier: Modifier
             horizontalArrangement = Arrangement.spacedBy(SLOT_GAP),
             modifier = Modifier.fillMaxWidth().testTag("film-strip"),
         ) {
-            items(count = items.size, key = { items[it].id }) { index ->
+            items(count = items.size, key = { items[it].id.key }) { index ->
                 val isCurrent = index == pagerState.currentPage
                 Box(
                     Modifier
@@ -114,7 +114,7 @@ fun FilmStrip(items: List<MediaItem>, pagerState: PagerState, modifier: Modifier
                 ) {
                     Thumbnail(
                         stripThumbnail(items[index], density),
-                        items[index].id,
+                        items[index].id.key,
                         Modifier.size(SLOT_WIDTH, SLOT_HEIGHT).clickable {
                             lead = Lead.TAP
                             scope.launch { pagerState.scrollToPage(index) }
@@ -138,7 +138,7 @@ internal fun stripThumbnail(item: MediaItem, density: Density): MediaThumbnail =
     MediaThumbnail(contentUriOf(item), thumbnailSizePx(with(density) { SLOT_HEIGHT.roundToPx() }))
 
 @Composable
-private fun Thumbnail(thumbnail: MediaThumbnail, id: Long, modifier: Modifier) {
+private fun Thumbnail(thumbnail: MediaThumbnail, id: String, modifier: Modifier) {
     AsyncImage(
         model = thumbnail,
         contentDescription = null,

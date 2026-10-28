@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import java.time.Instant
 import net.jkraemer.photos.core.GeoPoint
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import org.junit.Assert.assertEquals
@@ -15,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class MediaActionsTest {
     @Test fun `share intent carries the item uri and mime type`() {
-        val chooser = shareIntent(MediaItem(7, Instant.EPOCH, MediaKind.IMAGE, "image/jpeg", 0))
+        val chooser = shareIntent(MediaItem(MediaId.Local(7), Instant.EPOCH, MediaKind.IMAGE, "image/jpeg", 0))
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         val send = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
         assertEquals(Intent.ACTION_SEND, send.action)

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.mediaStoreId
 
 /**
  * The item's URI in its own collection. Trash requests reject the generic
@@ -15,5 +16,5 @@ fun contentUriOf(item: MediaItem): Uri = ContentUris.withAppendedId(
         MediaKind.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         MediaKind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
     },
-    item.id,
+    item.mediaStoreId!!,
 )

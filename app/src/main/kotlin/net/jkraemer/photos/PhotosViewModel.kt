@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.media.MediaRepository
@@ -15,7 +16,7 @@ import net.jkraemer.photos.media.MediaRepository
  * Where the grid should be: at [itemId], or at the very bottom when
  * [pinnedToBottom] (the launch position and "following new photos").
  */
-data class GridAnchor(val itemId: Long?, val pinnedToBottom: Boolean)
+data class GridAnchor(val itemId: MediaId?, val pinnedToBottom: Boolean)
 
 /** Screen state that has to survive rotation. */
 class PhotosViewModel(repository: MediaRepository) : ViewModel() {
@@ -26,8 +27,8 @@ class PhotosViewModel(repository: MediaRepository) : ViewModel() {
     private val _zoomLevel = MutableStateFlow(ZoomLevel.LARGE)
     val zoomLevel: StateFlow<ZoomLevel> = _zoomLevel.asStateFlow()
 
-    private val _openItemId = MutableStateFlow<Long?>(null)
-    val openItemId: StateFlow<Long?> = _openItemId.asStateFlow()
+    private val _openItemId = MutableStateFlow<MediaId?>(null)
+    val openItemId: StateFlow<MediaId?> = _openItemId.asStateFlow()
 
     private val _gridAnchor = MutableStateFlow(GridAnchor(itemId = null, pinnedToBottom = true))
     val gridAnchor: StateFlow<GridAnchor> = _gridAnchor.asStateFlow()
@@ -36,12 +37,12 @@ class PhotosViewModel(repository: MediaRepository) : ViewModel() {
         _zoomLevel.value = level
     }
 
-    fun open(id: Long) {
+    fun open(id: MediaId) {
         _openItemId.value = id
     }
 
     /** Leaves the detail view; the grid then shows [lastViewedId]. */
-    fun close(lastViewedId: Long?) {
+    fun close(lastViewedId: MediaId?) {
         _openItemId.value = null
         val newest = timeline.value?.lastOrNull()?.id
         _gridAnchor.value = GridAnchor(lastViewedId, pinnedToBottom = lastViewedId == null || lastViewedId == newest)

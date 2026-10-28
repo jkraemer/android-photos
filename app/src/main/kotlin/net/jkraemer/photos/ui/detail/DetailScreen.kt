@@ -39,11 +39,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -77,6 +77,7 @@ import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.InfoFormat
 import net.jkraemer.photos.core.InfoText
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.MediaMetadata
@@ -119,6 +120,9 @@ private const val PANEL_DISTANCE_FRACTION = 0.15f
 private const val PHOTO_SHARE_WITH_PANEL = 0.45f
 private const val PHOTO_SHARE_WITH_PANEL_LANDSCAPE = 0.5f
 
+/** Saves the open item by its key, which a Bundle can hold. */
+private val MediaIdSaver = Saver<MediaId, String>(save = { it.key }, restore = MediaId::ofKey)
+
 /**
  * One item at a time over the whole timeline, older items to the left.
  * [onClose] gets the item on screen when the view is left, or null when the
@@ -127,16 +131,16 @@ private const val PHOTO_SHARE_WITH_PANEL_LANDSCAPE = 0.5f
 @Composable
 fun DetailScreen(
     items: List<MediaItem>,
-    initialId: Long,
+    initialId: MediaId,
     labels: DateLabels,
-    onClose: (lastViewedId: Long?) -> Unit,
+    onClose: (lastViewedId: MediaId?) -> Unit,
     actions: DetailActions,
     info: InfoSource,
     text: TextRecognizer,
     locationGranted: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var currentId by rememberSaveable { mutableLongStateOf(initialId) }
+    var currentId by rememberSaveable(stateSaver = MediaIdSaver) { mutableStateOf(initialId) }
     val pagerState = rememberPagerState(initialPage = items.indexOfFirst { it.id == initialId }.coerceAtLeast(0)) {
         items.size
     }
@@ -153,7 +157,7 @@ fun DetailScreen(
     // show is resolved during composition, so the frame that first sees the
     // new list already shows the right item instead of a gap or a stranger.
     val previousItems = remember { arrayOf(items) }
-    val shownId: Long? =
+    val shownId: MediaId? =
         if (items.any { it.id == currentId }) currentId
         else neighbourAfterRemoval(previousItems[0], currentId, items)
     if (items !== previousItems[0] && shownId != null) {
@@ -235,7 +239,7 @@ fun DetailScreen(
         // a read that finishes after a swipe to the next item never shows there.
         val panelShown = panelFraction > 0f
         val format = remember(labels) { InfoFormat(labels.locale) }
-        val read by produceState<Pair<Long, InfoText>?>(null, current.id, locationGranted, panelShown) {
+        val read by produceState<Pair<MediaId, InfoText>?>(null, current.id, locationGranted, panelShown) {
             if (panelShown) value = current.id to format.text(info.metadata(current, locationGranted), current.takenAt, labels)
         }
         val shownInfo = read?.takeIf { it.first == current.id }?.second
@@ -249,7 +253,7 @@ fun DetailScreen(
         // item stays on screen with the panel out: paging away or closing the
         // panel drops it, which cancels a run still going.
         var textRequested by remember(current.id, panelShown) { mutableStateOf(false) }
-        val recognised by produceState<Pair<Long, TextRecognition>?>(null, current.id, textRequested) {
+        val recognised by produceState<Pair<MediaId, TextRecognition>?>(null, current.id, textRequested) {
             if (textRequested) {
                 value = current.id to TextRecognition.Running
                 value = current.id to try {
@@ -270,7 +274,7 @@ fun DetailScreen(
         val pagerPane: @Composable (Modifier) -> Unit = { paneModifier ->
             HorizontalPager(
                 state = pagerState,
-                key = { latestItems[it].id },
+                key = { latestItems[it].id.key },
                 userScrollEnabled = !zoomed,
                 beyondViewportPageCount = 1,
                 modifier = paneModifier

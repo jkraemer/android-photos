@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.captureInstant
@@ -88,7 +89,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) : MediaReposit
             while (cursor.moveToNext()) {
                 items.add(
                     MediaItem(
-                        id = cursor.getLong(id),
+                        id = MediaId.Local(cursor.getLong(id)),
                         takenAt = captureInstant(
                             if (cursor.isNull(taken)) null else cursor.getLong(taken),
                             cursor.getLong(modified),

@@ -34,8 +34,10 @@ import net.jkraemer.photos.FakeInfoSource
 import net.jkraemer.photos.FakeTextRecognizer
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.mediaStoreId
 import net.jkraemer.photos.item
 import net.jkraemer.photos.media.TextRecognizer
 import net.jkraemer.photos.pixelMetadata
@@ -57,7 +59,7 @@ class DetailScreenTest {
     private val start = Instant.parse("2026-10-22T08:00:00Z")
     /** Ids 1 (oldest) to 20, one hour apart. */
     private val hourly = (1L..20L).map { item(it, start.plusSeconds(3600 * it)) }
-    private val closed = mutableListOf<Long?>()
+    private val closed = mutableListOf<MediaId?>()
     private val noActions = object : DetailActions {
         override fun share(item: MediaItem) {}
         override fun trash(item: MediaItem) {}
@@ -79,8 +81,8 @@ class DetailScreenTest {
     private var showLocationTaps = 0
     private val openedLinks = mutableListOf<String>()
     private val recordingActions = object : DetailActions {
-        override fun share(item: MediaItem) { shared += item.id }
-        override fun trash(item: MediaItem) { trashed += item.id }
+        override fun share(item: MediaItem) { shared += item.mediaStoreId!! }
+        override fun trash(item: MediaItem) { trashed += item.mediaStoreId!! }
         override fun showOnMap(point: GeoPoint) { shownOnMap += point }
         override fun panelOpened() { panelOpenings++ }
         override fun showLocation() { showLocationTaps++ }
@@ -97,7 +99,7 @@ class DetailScreenTest {
         compose.setContent {
             DetailScreen(
                 items,
-                id,
+                MediaId.Local(id),
                 labels,
                 onClose = { closed += it },
                 actions = actions,
@@ -110,7 +112,7 @@ class DetailScreenTest {
     }
 
     private fun showsItem(id: Long) =
-        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(hourly.first { it.id == id }.takenAt))
+        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(hourly.first { it.mediaStoreId == id }.takenAt))
 
     @Test fun `opens on the tapped item`() {
         open(10)
@@ -152,25 +154,25 @@ class DetailScreenTest {
         open(10)
         compose.onNodeWithTag("pager").performTouchInput { swipeDown() }
         compose.waitForIdle()
-        assertEquals(listOf<Long?>(10), closed)
+        assertEquals(listOf<MediaId?>(MediaId.Local(10)), closed)
     }
 
     @Test fun `back arrow closes`() {
         open(10)
         compose.onNodeWithContentDescription("Back").performClick()
-        assertEquals(listOf<Long?>(10), closed)
+        assertEquals(listOf<MediaId?>(MediaId.Local(10)), closed)
     }
 
     @Test fun `system back closes`() {
         open(10)
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
-        assertEquals(listOf<Long?>(10), closed)
+        assertEquals(listOf<MediaId?>(MediaId.Local(10)), closed)
     }
 
     @Test fun `current item removed from outside lands on the older neighbour`() {
         open(10)
-        items = hourly.filter { it.id != 10L }
+        items = hourly.filter { it.mediaStoreId != 10L }
         compose.waitForIdle()
         showsItem(9)
     }
@@ -179,7 +181,7 @@ class DetailScreenTest {
         open(10)
         items = emptyList()
         compose.waitForIdle()
-        assertEquals(listOf<Long?>(null), closed)
+        assertEquals(listOf<MediaId?>(null), closed)
     }
 
     @Test fun `newer item arriving keeps the current item`() {
@@ -260,7 +262,7 @@ class DetailScreenTest {
         // The finger let go two slots on; momentum carries the strip further.
         val shown = compose.onNodeWithTag("timestamp").fetchSemanticsNode()
             .config[SemanticsProperties.Text].single().text
-        val shownId = hourly.first { labels.timestamp(it.takenAt) == shown }.id
+        val shownId = hourly.first { labels.timestamp(it.takenAt) == shown }.mediaStoreId!!
         assertTrue("landed on $shownId", shownId > 13)
         assertEquals(0f, offCentre(shownId), 1f)
     }
@@ -295,10 +297,10 @@ class DetailScreenTest {
     @Test fun `removing the current item never blanks or shows the wrong item`() {
         open(10)
         compose.mainClock.autoAdvance = false
-        items = hourly.filter { it.id != 10L }
+        items = hourly.filter { it.mediaStoreId != 10L }
         // The first frame may still show item 10 (it has not seen the new
         // list yet); no frame may lose the pager or name another item.
-        val allowed = listOf(9L, 10L).map { id -> labels.timestamp(hourly.first { it.id == id }.takenAt) }
+        val allowed = listOf(9L, 10L).map { id -> labels.timestamp(hourly.first { it.mediaStoreId == id }.takenAt) }
         repeat(5) {
             compose.mainClock.advanceTimeByFrame()
             compose.onNodeWithTag("pager").assertExists()
@@ -350,7 +352,7 @@ class DetailScreenTest {
         compose.waitForIdle()
         compose.onNodeWithTag("info-panel").assertDoesNotExist()
         compose.onNodeWithTag("film-strip").assertExists()
-        assertEquals(emptyList<Long?>(), closed)
+        assertEquals(emptyList<MediaId?>(), closed)
     }
 
     @Test fun `back closes the view even with the panel open`() {
@@ -358,7 +360,7 @@ class DetailScreenTest {
         openPanel()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
-        assertEquals(listOf<Long?>(10), closed)
+        assertEquals(listOf<MediaId?>(MediaId.Local(10)), closed)
     }
 
     @Test fun `paging sideways keeps the panel open with the new item's file`() {
@@ -371,7 +373,7 @@ class DetailScreenTest {
     }
 
     @Test fun `a slow read for the previous item never shows on the current one`() {
-        open(10, info = FakeInfoSource(delayFor = { if (it.id == 10L) 5_000 else 0 }))
+        open(10, info = FakeInfoSource(delayFor = { if (it.mediaStoreId == 10L) 5_000 else 0 }))
         compose.mainClock.autoAdvance = false
         compose.onNodeWithTag("pager").performTouchInput { swipeUp() }
         compose.mainClock.advanceTimeBy(1_000)
@@ -426,7 +428,7 @@ class DetailScreenTest {
     }
 
     @Test fun `a slow result never shows on the next photo`() {
-        open(10, text = FakeTextRecognizer(delayFor = { if (it.id == 10L) 5_000 else 0 }))
+        open(10, text = FakeTextRecognizer(delayFor = { if (it.mediaStoreId == 10L) 5_000 else 0 }))
         openPanel()
         recogniseText()
         compose.mainClock.autoAdvance = false
@@ -491,7 +493,7 @@ class DetailScreenTest {
         compose.onNodeWithTag("info-panel").performTouchInput { swipeDown() }
         compose.waitForIdle()
         compose.onNodeWithTag("info-panel").assertDoesNotExist()
-        assertEquals(emptyList<Long?>(), closed)
+        assertEquals(emptyList<MediaId?>(), closed)
     }
 
     @Test fun `slowly pulling the panel shut leaves swipe down closing the view`() {
@@ -504,13 +506,13 @@ class DetailScreenTest {
         compose.onNodeWithTag("info-panel").assertDoesNotExist()
         compose.onNodeWithTag("pager").performTouchInput { swipeDown() }
         compose.waitForIdle()
-        assertEquals(listOf<Long?>(10), closed)
+        assertEquals(listOf<MediaId?>(MediaId.Local(10)), closed)
     }
 
     @Test fun `panel stays open when the shown item is removed`() {
         open(10)
         openPanel()
-        items = hourly.filter { it.id != 10L }
+        items = hourly.filter { it.mediaStoreId != 10L }
         compose.waitForIdle()
         compose.onNodeWithTag("info-panel").assertIsDisplayed()
         showsFile(9)

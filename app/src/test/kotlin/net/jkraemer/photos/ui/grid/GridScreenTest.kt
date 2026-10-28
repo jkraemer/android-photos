@@ -27,6 +27,7 @@ import java.time.ZoneId
 import java.util.Locale
 import net.jkraemer.photos.GridAnchor
 import net.jkraemer.photos.core.DateLabels
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.ZoomLevel
@@ -59,7 +60,7 @@ class GridScreenTest {
         items: List<MediaItem>,
         level: ZoomLevel = ZoomLevel.LARGE,
         anchor: GridAnchor = bottom,
-        onOpen: (Long) -> Unit = {},
+        onOpen: (MediaId) -> Unit = {},
     ) {
         compose.setContent {
             GridScreen(items, level, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = onOpen)
@@ -153,7 +154,7 @@ class GridScreenTest {
     }
 
     @Test fun `opens at the anchored item`() {
-        show(daily(200), anchor = GridAnchor(itemId = 100, pinnedToBottom = false))
+        show(daily(200), anchor = GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false))
         compose.onNodeWithTag("cell-100").assertIsDisplayed()
         compose.onNodeWithTag("cell-200").assertDoesNotExist()
     }
@@ -176,10 +177,10 @@ class GridScreenTest {
     }
 
     @Test fun `tapping a cell opens it`() {
-        var opened: Long? = null
+        var opened: MediaId? = null
         show(daily(20), onOpen = { opened = it })
         compose.onNodeWithTag("cell-20").performClick()
-        assertEquals(20L, opened)
+        assertEquals(MediaId.Local(20), opened)
     }
 
     /** Hosts the grid with its level in state, the way the activity does. */
@@ -223,7 +224,7 @@ class GridScreenTest {
         // At MEDIUM with item 100 in the top row, item 148 (middle column) sits
         // ten rows down near the bottom edge; after spreading to LARGE it must
         // still be on screen.
-        val level = showZoomable(daily(200), ZoomLevel.MEDIUM, GridAnchor(itemId = 100, pinnedToBottom = false))
+        val level = showZoomable(daily(200), ZoomLevel.MEDIUM, GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false))
         val focus = centreOf("cell-148")
         pinch(focus, from = 40f, to = 150f)
         compose.waitForIdle()
@@ -248,12 +249,12 @@ class GridScreenTest {
         }
         awaitGrid()
         compose.waitForIdle()
-        assertEquals(GridAnchor(itemId = 200, pinnedToBottom = true), reports.last())
+        assertEquals(GridAnchor(itemId = MediaId.Local(200), pinnedToBottom = true), reports.last())
         compose.onNodeWithTag("grid").performScrollToIndex(0)
         compose.waitForIdle()
         val scrolled = reports.last()
         assertEquals(false, scrolled.pinnedToBottom)
-        compose.onNodeWithTag("cell-${scrolled.itemId}").assertIsDisplayed()
+        compose.onNodeWithTag("cell-${scrolled.itemId?.key}").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w892dp-h412dp")
@@ -261,7 +262,7 @@ class GridScreenTest {
         var width by mutableStateOf(412.dp)
         compose.setContent {
             Box(Modifier.width(width)) {
-                GridScreen(daily(200), ZoomLevel.LARGE, labels, GridAnchor(100, false), onAnchorChange = {}, onLevelChange = {}, onOpen = {})
+                GridScreen(daily(200), ZoomLevel.LARGE, labels, GridAnchor(MediaId.Local(100), false), onAnchorChange = {}, onLevelChange = {}, onOpen = {})
             }
         }
         awaitGrid()
@@ -291,7 +292,7 @@ class GridScreenTest {
             GridScreen(daily(200), ZoomLevel.LARGE, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = {})
         }
         awaitGrid()
-        anchor = GridAnchor(itemId = 20, pinnedToBottom = false)
+        anchor = GridAnchor(itemId = MediaId.Local(20), pinnedToBottom = false)
         compose.waitForIdle()
         compose.onNodeWithTag("cell-20").assertIsDisplayed()
     }

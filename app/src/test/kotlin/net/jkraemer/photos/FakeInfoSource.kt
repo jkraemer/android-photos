@@ -11,7 +11,7 @@ import net.jkraemer.photos.ui.detail.InfoSource
  * [delayFor] milliseconds, and names every place [place].
  */
 class FakeInfoSource(
-    private val metadata: (MediaItem) -> MediaMetadata = { MediaMetadata("item-${it.id}.jpg", it.mimeType) },
+    private val metadata: (MediaItem) -> MediaMetadata = { MediaMetadata("item-${it.id.key}.jpg", it.mimeType) },
     private val place: String? = null,
     private val delayFor: (MediaItem) -> Long = { 0 },
 ) : InfoSource {

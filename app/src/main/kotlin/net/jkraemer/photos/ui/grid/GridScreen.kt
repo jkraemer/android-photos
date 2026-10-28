@@ -58,6 +58,7 @@ import net.jkraemer.photos.GridAnchor
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GridEntry
 import net.jkraemer.photos.core.Headline
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.TimelineGrid
@@ -98,7 +99,7 @@ fun GridScreen(
     anchor: GridAnchor,
     onAnchorChange: (GridAnchor) -> Unit,
     onLevelChange: (ZoomLevel) -> Unit,
-    onOpen: (Long) -> Unit,
+    onOpen: (MediaId) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
@@ -181,7 +182,7 @@ fun GridScreen(
             while (start < entries.size) {
                 val entry = entries[start]
                 if (entry is GridEntry.Header) {
-                    stickyHeader(key = "h-${current.items[entry.firstItemIndex].id}", contentType = GridEntry.Header::class) {
+                    stickyHeader(key = "h-${current.items[entry.firstItemIndex].id.key}", contentType = GridEntry.Header::class) {
                         Box(Modifier.fillMaxWidth().height(1.dp).zIndex(1f).wrapContentHeight(Alignment.Top, unbounded = true)) {
                             HeaderLabel(labels.header(level, current.items[entry.firstItemIndex].takenAt)!!)
                         }
@@ -193,7 +194,7 @@ fun GridScreen(
                 while (start < entries.size && entries[start] is GridEntry.Cell) start++
                 items(
                     count = start - first,
-                    key = { current.items[(entries[first + it] as GridEntry.Cell).itemIndex].id },
+                    key = { current.items[(entries[first + it] as GridEntry.Cell).itemIndex].id.key },
                     contentType = { GridEntry.Cell::class },
                 ) { offset ->
                     val item = current.items[(entries[first + offset] as GridEntry.Cell).itemIndex]
@@ -256,7 +257,7 @@ private fun Cell(item: MediaItem, level: ZoomLevel, thumbnailPx: Int, onClick: (
             .aspectRatio(1f)
             .background(Color.DarkGray)
             .clickable(onClick = onClick)
-            .testTag("cell-${item.id}"),
+            .testTag("cell-${item.id.key}"),
     ) {
         AsyncImage(
             model = MediaThumbnail(contentUriOf(item), thumbnailPx),

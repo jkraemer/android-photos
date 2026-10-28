@@ -6,7 +6,7 @@ package net.jkraemer.photos.core
  * item from [before] that is still in [after], else the nearest newer one,
  * else null when nothing is left.
  */
-fun neighbourAfterRemoval(before: List<MediaItem>, removedId: Long, after: List<MediaItem>): Long? {
+fun neighbourAfterRemoval(before: List<MediaItem>, removedId: MediaId, after: List<MediaItem>): MediaId? {
     val removedIndex = before.indexOfFirst { it.id == removedId }
     if (removedIndex < 0) return null
     val remaining = after.mapTo(HashSet()) { it.id }
