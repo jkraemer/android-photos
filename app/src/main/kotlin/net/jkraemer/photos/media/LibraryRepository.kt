@@ -66,7 +66,8 @@ class LibraryRepository(
     /**
      * Merges twice when a photo needs its offset: the first pass names the phone-only photos without
      * reading any file, so EXIF is read on IO for those alone, and the second pass dates them by it.
-     * A newer camera roll cancels the reads, a slow file included, so it does not wait for them.
+     * A newer camera roll cancels the reads: the one in progress runs to its end (a file read is not
+     * interrupted), and the rest are not started.
      */
     private suspend fun merged(roll: List<MediaItem>, timeline: ServerTimeline, files: List<LocalFile>): List<MediaItem> {
         val zone = zone()
