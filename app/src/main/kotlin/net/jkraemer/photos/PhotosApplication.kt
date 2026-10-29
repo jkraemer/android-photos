@@ -81,10 +81,10 @@ class PhotosApplication : Application() {
      */
     val zone: StateFlow<ZoneId> by lazy {
         val zone = MutableStateFlow(ZoneId.systemDefault())
-        // Android sets the process's default zone before it announces the change.
+        // The announcement names the new zone; the process's default zone may not have been reset yet.
         val changes = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                zone.value = ZoneId.systemDefault()
+                zone.value = intent.getStringExtra(Intent.EXTRA_TIMEZONE)?.let(ZoneId::of) ?: ZoneId.systemDefault()
             }
         }
         registerReceiver(changes, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED), RECEIVER_NOT_EXPORTED)

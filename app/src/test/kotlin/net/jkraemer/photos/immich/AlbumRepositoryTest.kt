@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -83,6 +84,9 @@ class AlbumRepositoryTest {
         runCatching { server.shutdown() }
     }
 
+    /** The album's items, without the zone they are ordered in. */
+    private fun itemsOf(albumId: String) = repository.albumItems(albumId).map { it?.items }
+
     private fun firstSearchItem() =
         JSONObject(lastSearchPage()).getJSONObject("assets").getJSONArray("items").getJSONObject(0).toString()
 
@@ -118,7 +122,7 @@ class AlbumRepositoryTest {
 
     @Test fun itemsGetTwinFromLocalFiles() = runBlocking {
         local.files = listOf(twin)
-        val items = repository.albumItems("album-1").nonNull().first { it.any { i -> i.localTwin != null } }
+        val items = itemsOf("album-1").nonNull().first { it.any { i -> i.localTwin != null } }
         val withTwin = items.single { it.id == MediaId.Remote(assetWithDetails) }
         assertEquals(7L, withTwin.localTwin)
         assertEquals(Presence.PHONE_AND_SERVER, withTwin.presence)
@@ -126,13 +130,13 @@ class AlbumRepositoryTest {
 
     @Test fun twinOutsideTheCameraRollIsNotOnThePhone() = runBlocking {
         local.files = listOf(twin.copy(inCameraRoll = false))
-        val items = repository.albumItems("album-1").nonNull().first { it.any { i -> i.localTwin != null } }
+        val items = itemsOf("album-1").nonNull().first { it.any { i -> i.localTwin != null } }
         assertEquals(Presence.SERVER_ONLY, items.single { it.id == MediaId.Remote(assetWithDetails) }.presence)
     }
 
     @Test fun twinDisappearsOnMediaStoreChange() = runBlocking {
         local.files = listOf(twin)
-        val emissions = repository.albumItems("album-1").produceIn(this)
+        val emissions = itemsOf("album-1").produceIn(this)
         try {
             val withTwin = withTimeout(10_000) { emissions.receiveUntil { items -> items?.any { it.localTwin == 7L } == true }!! }
             assertEquals(MediaId.Remote(assetWithDetails), withTwin.single { it.localTwin == 7L }.id)
@@ -147,7 +151,7 @@ class AlbumRepositoryTest {
     }
 
     @Test fun assetsWithoutDetailsStayInAlbum() = runBlocking {
-        val items = repository.albumItems("album-1").nonNull().first { it.size == 3 && storeDir.resolve("album-album-1.json").exists() }
+        val items = itemsOf("album-1").nonNull().first { it.size == 3 && storeDir.resolve("album-album-1.json").exists() }
         val other = items.single { it.id == MediaId.Remote(assetWithoutDetails) }
         assertNull(other.localTwin)
         assertEquals(MediaKind.VIDEO, other.kind)
@@ -155,18 +159,18 @@ class AlbumRepositoryTest {
     }
 
     @Test fun storedItemsShowWhenOffline() = runBlocking {
-        repository.albumItems("album-1").nonNull().first { storeDir.resolve("album-album-1.json").exists() }
+        itemsOf("album-1").nonNull().first { storeDir.resolve("album-album-1.json").exists() }
         server.shutdown()
         local.files = listOf(twin)
-        val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first() }
+        val items = withTimeout(10_000) { itemsOf("album-1").nonNull().first() }
         assertEquals(3, items.size)
         assertEquals(7L, items.single { it.id == MediaId.Remote(assetWithDetails) }.localTwin)
     }
 
     @Test fun storedItemsKeepTheirCaptureOffset() = runBlocking {
-        repository.albumItems("album-1").nonNull().first { storeDir.resolve("album-album-1.json").exists() }
+        itemsOf("album-1").nonNull().first { storeDir.resolve("album-album-1.json").exists() }
         server.shutdown()
-        val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first() }
+        val items = withTimeout(10_000) { itemsOf("album-1").nonNull().first() }
         assertEquals(ZoneOffset.UTC, items.single { it.id == MediaId.Remote(assetWithDetails) }.utcOffset)
         assertEquals(ZoneOffset.ofHours(8), items.single { it.id == MediaId.Remote(assetWithoutDetails) }.utcOffset)
     }
@@ -177,7 +181,7 @@ class AlbumRepositoryTest {
             """{"assets":[{"id":"x","takenAt":"2026-10-15T13:14:22Z","isImage":true,"durationMs":0}],"details":[]}""",
         )
         server.shutdown()
-        val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first() }
+        val items = withTimeout(10_000) { itemsOf("album-1").nonNull().first() }
         assertNull(items.single().utcOffset)
     }
 
@@ -192,10 +196,13 @@ class AlbumRepositoryTest {
         val emissions = repository.albumItems("album-1").produceIn(this)
         try {
             val utc = withTimeout(10_000) { emissions.receiveUntil { it != null }!! }
-            assertEquals(listOf(MediaId.Remote("x"), MediaId.Remote("y")), utc.map { it.id })
+            assertEquals(ZoneOffset.UTC, utc.zone)
+            assertEquals(listOf(MediaId.Remote("x"), MediaId.Remote("y")), utc.items.map { it.id })
             zone.value = ZoneId.of("America/New_York")
-            val newYork = withTimeout(10_000) { emissions.receiveUntil { items -> items?.map { it.id } != utc.map { it.id } }!! }
-            assertEquals(listOf(MediaId.Remote("y"), MediaId.Remote("x")), newYork.map { it.id })
+            // The zone comes with the list ordered in it, never before.
+            val newYork = withTimeout(10_000) { emissions.receiveUntil { it?.zone != ZoneOffset.UTC }!! }
+            assertEquals(ZoneId.of("America/New_York"), newYork.zone)
+            assertEquals(listOf(MediaId.Remote("y"), MediaId.Remote("x")), newYork.items.map { it.id })
         } finally {
             emissions.cancel()
         }
@@ -203,11 +210,11 @@ class AlbumRepositoryTest {
 
     @Test fun unknownAlbumOfflineEmitsNull() = runBlocking {
         server.shutdown()
-        assertNull(withTimeout(10_000) { repository.albumItems("album-1").first() })
+        assertNull(withTimeout(10_000) { itemsOf("album-1").first() })
     }
 
     @Test fun detailsComeFromStoreWhenKnown() = runBlocking {
-        repository.albumItems("album-1").nonNull().first { storeDir.resolve("album-album-1.json").exists() }
+        itemsOf("album-1").nonNull().first { storeDir.resolve("album-album-1.json").exists() }
         requests.clear()
         assertEquals("IMG_1234.JPG", repository.details(assetWithDetails).originalFileName)
         assertTrue(requests.isEmpty())
@@ -236,7 +243,7 @@ class AlbumRepositoryTest {
 
     @Test fun failedWriteStillEmitsFreshItems() = runBlocking {
         tmp.root.resolve("immich").writeText("a file where the store directory should be")
-        val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first { it.size == 3 } }
+        val items = withTimeout(10_000) { itemsOf("album-1").nonNull().first { it.size == 3 } }
         assertEquals(3, items.size)
     }
 

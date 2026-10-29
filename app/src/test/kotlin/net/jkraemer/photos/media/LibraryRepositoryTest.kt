@@ -6,11 +6,14 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -21,6 +24,8 @@ import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.Presence
+import net.jkraemer.photos.core.Timeline
+import net.jkraemer.photos.core.inTimelineOrder
 import net.jkraemer.photos.immich.FakeLocalFiles
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
@@ -126,12 +131,20 @@ class LibraryRepositoryTest {
     private suspend fun CountDownLatch.awaitBriefly() =
         assertTrue(withContext(Dispatchers.IO) { await(5, TimeUnit.SECONDS) })
 
-    /** Collects [library]'s timeline while [block] runs; [block] waits on what it has shown last. */
-    private fun watching(library: LibraryRepository, block: suspend (MutableStateFlow<List<MediaItem>?>) -> Unit) = runBlocking {
-        val shown = MutableStateFlow<List<MediaItem>?>(null)
-        val collecting = launch { library.timeline().collect { shown.value = it } }
+    /** What [watching] was shown last, with the zone it is ordered in. */
+    private val shownTimeline = MutableStateFlow<Timeline?>(null)
+
+    /** Collects [library]'s timeline while [block] runs; [block] waits on the items it has shown last. */
+    private fun watching(library: LibraryRepository, block: suspend (Flow<List<MediaItem>?>) -> Unit) = runBlocking {
+        val collecting = launch {
+            library.timeline().collect {
+                // Whatever is shown, its labels' zone is the one it is ordered in.
+                assertEquals(it.items.inTimelineOrder(it.zone), it.items)
+                shownTimeline.value = it
+            }
+        }
         try {
-            withTimeout(5_000) { block(shown) }
+            withTimeout(5_000) { block(shownTimeline.map { it?.items }) }
         } finally {
             collecting.cancel()
         }
@@ -232,6 +245,7 @@ class LibraryRepositoryTest {
             shown.first { it == listOf(withOffset, withoutOffset) }
             zone.value = ZoneId.of("America/New_York")
             shown.first { it == listOf(withoutOffset, withOffset) }
+            assertEquals(ZoneId.of("America/New_York"), shownTimeline.value!!.zone)
         }
     }
 
@@ -245,6 +259,35 @@ class LibraryRepositoryTest {
             assertEquals(listOf(MediaId.Local(1), MediaId.Remote("b"), MediaId.Local(2)), merged.map { it.id })
             zone.value = ZoneId.of("Pacific/Kiritimati")
             shown.first { it.orEmpty().map { item -> item.id } == listOf(MediaId.Local(1), MediaId.Local(2), MediaId.Remote("b")) }
+        }
+    }
+
+    @Test fun `the zone shown changes only with the list ordered in it`() {
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val hold = AtomicBoolean(false)
+        // Photo 2's offset read hangs once [hold] is set, as a slow file's would.
+        val library = library { id ->
+            if (id == 2L && hold.get()) {
+                reading.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            ZoneOffset.ofHours(-12)
+        }
+        watching(library) { shown ->
+            library.refresh()
+            shown.first { it.orEmpty().size == 3 }
+            val utc = shownTimeline.value!!
+            hold.set(true)
+            zone.value = ZoneId.of("Pacific/Kiritimati")
+            reading.awaitBriefly()
+
+            // The new zone is not shown before the list ordered in it.
+            assertEquals(utc, shownTimeline.value)
+
+            release.countDown()
+            val kiritimati = shownTimeline.first { it!!.zone == ZoneId.of("Pacific/Kiritimati") }!!
+            assertEquals(listOf(MediaId.Local(1), MediaId.Local(2), MediaId.Remote("b")), kiritimati.items.map { it.id })
         }
     }
 }

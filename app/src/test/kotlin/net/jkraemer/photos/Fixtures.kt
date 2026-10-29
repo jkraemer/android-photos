@@ -44,13 +44,18 @@ val pixelMetadata = MediaMetadata(
     iso = 51, exposureBiasEv = 0.0, location = GeoPoint(54.5021, 11.2312),
 )
 
-/**
- * Moves the process to [zone] as Android does: the default zone first, then the announcement, handed
- * straight to the receivers registered for it (Robolectric's sendBroadcast prints each delivery to stderr).
- */
+/** Moves the process to [zone] as Android does: the default zone, and the announcement naming it. */
 fun changeTimeZone(app: Application, zone: TimeZone) {
     TimeZone.setDefault(zone)
-    val intent = Intent(Intent.ACTION_TIMEZONE_CHANGED)
+    announceTimeZone(app, zone.id)
+}
+
+/**
+ * Announces a time zone change naming [zoneId] (none if null), handed straight to the receivers
+ * registered for it: Robolectric's sendBroadcast prints each delivery to stderr.
+ */
+fun announceTimeZone(app: Application, zoneId: String?) {
+    val intent = Intent(Intent.ACTION_TIMEZONE_CHANGED).apply { zoneId?.let { putExtra(Intent.EXTRA_TIMEZONE, it) } }
     shadowOf(app).registeredReceivers
         .filter { it.intentFilter.matchAction(intent.action) }
         .forEach { it.broadcastReceiver.onReceive(app, intent) }

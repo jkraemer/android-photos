@@ -25,9 +25,9 @@ class PhotosViewModelTest {
     @Test fun `timeline follows the repository`() {
         val repository = FakeMediaRepository(items)
         val viewModel = PhotosViewModel(repository)
-        assertEquals(items, viewModel.timeline.value)
+        assertEquals(items, viewModel.timeline.value?.items)
         repository.set(items.take(1))
-        assertEquals(items.take(1), viewModel.timeline.value)
+        assertEquals(items.take(1), viewModel.timeline.value?.items)
     }
 
     @Test fun `close pins to bottom when the newest item was last viewed`() {

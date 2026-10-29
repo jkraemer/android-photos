@@ -195,7 +195,7 @@ class AlbumsViewModelTest {
     }
 
     private fun awaitAlbumItemIds() =
-        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it != null } } }!!.map { it.id }
+        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it != null } } }!!.items.map { it.id }
 
     @Test fun `an open album shows its items, at the top and at LARGE`() {
         storeAlbum("a1", "asset-1")
@@ -237,7 +237,7 @@ class AlbumsViewModelTest {
         viewModel.save(working)
         awaitConnection(working)
         viewModel.openAlbum("a1")
-        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it?.size == 3 } } }
+        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it?.items?.size == 3 } } }
         assertTrue(albumFile("a1").exists())
     }
 

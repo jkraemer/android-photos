@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import net.jkraemer.photos.core.MediaId
-import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.core.Timeline
 import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.media.MediaRepository
 
@@ -22,8 +22,8 @@ data class GridAnchor(val itemId: MediaId?, val pinnedToBottom: Boolean)
 
 /** Screen state that has to survive rotation. */
 class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
-    /** The repository's timeline (the Library), in timeline order; null until its first emission. */
-    val timeline: StateFlow<List<MediaItem>?> =
+    /** The repository's timeline (the Library), with the zone it is ordered in; null until its first emission. */
+    val timeline: StateFlow<Timeline?> =
         repository.timeline().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _zoomLevel = MutableStateFlow(ZoomLevel.LARGE)
@@ -46,7 +46,7 @@ class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
     /** Leaves the detail view; the grid then shows [lastViewedId]. */
     fun close(lastViewedId: MediaId?) {
         _openItemId.value = null
-        val newest = timeline.value?.lastOrNull()?.id
+        val newest = timeline.value?.items?.lastOrNull()?.id
         _gridAnchor.value = GridAnchor(lastViewedId, pinnedToBottom = lastViewedId == null || lastViewedId == newest)
     }
 

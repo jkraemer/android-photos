@@ -26,4 +26,23 @@ class PhotosApplicationTest {
 
         assertEquals(ZoneId.of("Asia/Tokyo"), app.zone.value)
     }
+
+    @Test fun `the zone named by the announcement wins over a default not yet changed`() {
+        TimeZone.setDefault(TimeZone.getTimeZone("Europe/Berlin"))
+        assertEquals(ZoneId.of("Europe/Berlin"), app.zone.value)
+
+        announceTimeZone(app, "Asia/Tokyo")
+
+        assertEquals(ZoneId.of("Asia/Tokyo"), app.zone.value)
+    }
+
+    @Test fun `without a zone named the announcement takes the default zone`() {
+        TimeZone.setDefault(TimeZone.getTimeZone("Europe/Berlin"))
+        assertEquals(ZoneId.of("Europe/Berlin"), app.zone.value)
+
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+        announceTimeZone(app, null)
+
+        assertEquals(ZoneId.of("Asia/Tokyo"), app.zone.value)
+    }
 }

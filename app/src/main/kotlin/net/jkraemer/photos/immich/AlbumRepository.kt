@@ -19,6 +19,7 @@ import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichAssetDetails
 import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.core.Timeline
 import net.jkraemer.photos.core.albumItems
 import net.jkraemer.photos.core.albumsInDisplayOrder
 import net.jkraemer.photos.core.matchLocalTwin
@@ -51,9 +52,9 @@ class AlbumRepository(
 
     /**
      * The album's items, stored first, refreshed from the server, twins re-resolved on every MediaStore
-     * change, ordered again in each new [zone].
+     * change, ordered again in each new [zone], which comes with them.
      */
-    fun albumItems(albumId: String): Flow<List<MediaItem>?> = channelFlow {
+    fun albumItems(albumId: String): Flow<Timeline?> = channelFlow {
         val data = MutableStateFlow(readAlbum(albumId))
         launch {
             refreshing { AlbumData(client.albumAssets(albumId), client.albumAssetDetails(albumId)) }?.let {
@@ -61,7 +62,7 @@ class AlbumRepository(
                 data.value = it
             }
         }
-        combine(data, local.changes().onStart { emit(Unit) }, zone) { current, _, zone -> current?.let { resolved(it, zone) } }
+        combine(data, local.changes().onStart { emit(Unit) }, zone) { current, _, zone -> current?.let { Timeline(resolved(it, zone), zone) } }
             .collect { send(it) }
     }.flowOn(Dispatchers.IO)
 

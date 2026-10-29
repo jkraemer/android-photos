@@ -76,3 +76,9 @@ fun captureInstant(dateTakenMs: Long?, dateModifiedSec: Long): Instant =
 /** Oldest first by local capture time; the instant, then the id, break ties so the order is stable across queries. */
 fun List<MediaItem>.inTimelineOrder(fallback: ZoneId): List<MediaItem> =
     sortedWith(compareBy<MediaItem> { it.capturedAt(fallback).toLocalDateTime() }.thenBy { it.takenAt }.thenBy { it.id })
+
+/**
+ * [items] in timeline order in [zone]. Date labels show the zone of the list they label, so a change of
+ * the phone's zone reaches them together with the list ordered in it.
+ */
+data class Timeline(val items: List<MediaItem>, val zone: ZoneId)

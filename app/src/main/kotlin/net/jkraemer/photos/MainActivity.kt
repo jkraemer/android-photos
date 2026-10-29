@@ -47,6 +47,7 @@ import coil3.compose.setSingletonImageLoaderFactory
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import java.io.IOException
+import java.time.ZoneId
 import kotlinx.coroutines.Job
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
@@ -274,10 +275,10 @@ class MainActivity : ComponentActivity() {
         ) { content() }
     }
 
+    /** Labels in [zone], the one the labelled list is ordered in, so labels and order always agree. */
     @Composable
-    private fun rememberDateLabels(): DateLabels {
+    private fun rememberDateLabels(zone: ZoneId): DateLabels {
         val locale = LocalConfiguration.current.locales[0]
-        val zone by (application as PhotosApplication).zone.collectAsStateWithLifecycle()
         return remember(locale, zone) { DateLabels(locale, zone) }
     }
 
@@ -289,11 +290,12 @@ class MainActivity : ComponentActivity() {
             if (connection != null) viewModel.refresh()
             onStopOrDispose {}
         }
-        val items = viewModel.timeline.collectAsStateWithLifecycle().value ?: return
+        val timeline = viewModel.timeline.collectAsStateWithLifecycle().value ?: return
+        val items = timeline.items
         val level by viewModel.zoomLevel.collectAsStateWithLifecycle()
         val anchor by viewModel.gridAnchor.collectAsStateWithLifecycle()
         val openItemId by viewModel.openItemId.collectAsStateWithLifecycle()
-        val labels = rememberDateLabels()
+        val labels = rememberDateLabels(timeline.zone)
         val sources = LocalMediaSources.current
         val text = remember(sources) { phoneOrServerTextRecognizer(sources) }
         // The detail view overlays the grid, so the grid keeps its scroll
@@ -326,7 +328,8 @@ class MainActivity : ComponentActivity() {
     /** [album]'s items in the timeline grid, with the Library's detail view minus trash; see [AlbumScreen] for [shown]. */
     @Composable
     private fun AlbumSection(albums: AlbumsViewModel, album: ImmichAlbum, shown: Boolean) {
-        val items by albums.albumItems.collectAsStateWithLifecycle()
+        val timeline by albums.albumItems.collectAsStateWithLifecycle()
+        val items = timeline?.items
         val level by albums.albumZoomLevel.collectAsStateWithLifecycle()
         val anchor by albums.albumGridAnchor.collectAsStateWithLifecycle()
         val openItemId by albums.openAlbumItemId.collectAsStateWithLifecycle()
@@ -336,7 +339,8 @@ class MainActivity : ComponentActivity() {
             album,
             items,
             level,
-            rememberDateLabels(),
+            // Nothing is labelled until the items arrive, with their zone.
+            rememberDateLabels(timeline?.zone ?: (application as PhotosApplication).zone.value),
             anchor,
             onAnchorChange = albums::anchorAlbumGrid,
             onLevelChange = albums::setAlbumZoomLevel,

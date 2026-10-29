@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.MediaId
-import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.core.Timeline
 import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.immich.AlbumRepository
 import net.jkraemer.photos.immich.ConnectionStore
@@ -42,10 +42,10 @@ class AlbumsViewModel(
     private val _openAlbumId = MutableStateFlow<String?>(null)
     val openAlbumId: StateFlow<String?> = _openAlbumId.asStateFlow()
 
-    private val _albumItems = MutableStateFlow<List<MediaItem>?>(null)
+    private val _albumItems = MutableStateFlow<Timeline?>(null)
 
-    /** The open album's items in timeline order; null while none is open or nothing is stored yet. */
-    val albumItems: StateFlow<List<MediaItem>?> = _albumItems.asStateFlow()
+    /** The open album's items in timeline order, with its zone; null while none is open or nothing is stored yet. */
+    val albumItems: StateFlow<Timeline?> = _albumItems.asStateFlow()
 
     // The open album's grid and detail view, apart from the Library's.
     private val _albumZoomLevel = MutableStateFlow(ZoomLevel.LARGE)

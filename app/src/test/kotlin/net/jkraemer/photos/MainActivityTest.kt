@@ -27,14 +27,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import net.jkraemer.photos.core.DateLabels
+import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichConnection
 import okhttp3.mockwebserver.MockWebServer
@@ -56,13 +60,13 @@ import org.robolectric.annotation.Config
  * MediaStore with a camera roll of [photos] photos a day apart, MediaStore ids 1 (newest) to [photos],
  * named `PXL_<id>.jpg`; every query gets them all, in the columns it asks for.
  */
-abstract class CameraRollProvider(private val photos: Int) : ContentProvider() {
+abstract class CameraRollProvider(private val photos: Int, private val newestMs: Long = 1_792_000_000_000L) : ContentProvider() {
     override fun onCreate() = true
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor =
         MatrixCursor(projection!!).apply {
             for (id in 1L..photos) {
-                val takenMs = 1_792_000_000_000L - (id - 1) * 86_400_000L
+                val takenMs = newestMs - (id - 1) * 86_400_000L
                 val row = mapOf(
                     FileColumns._ID to id,
                     FileColumns.MEDIA_TYPE to FileColumns.MEDIA_TYPE_IMAGE,
@@ -87,6 +91,11 @@ abstract class CameraRollProvider(private val photos: Int) : ContentProvider() {
 class OnePhotoMediaProvider : CameraRollProvider(1)
 
 class TwoPhotosMediaProvider : CameraRollProvider(2)
+
+/** One photo taken at 20:00 UTC on 30 September, which is 1 October in Tokyo. */
+class MonthEndPhotoMediaProvider : CameraRollProvider(1, MONTH_END_PHOTO.toEpochMilli())
+
+private val MONTH_END_PHOTO: Instant = Instant.parse("2026-09-30T20:00:00Z")
 
 /** One photo; the query for all of the phone's files, the Library refresh's first step, waits for [refreshQuery]. */
 class RefreshHeldMediaProvider : CameraRollProvider(1) {
@@ -215,15 +224,26 @@ class MainActivityTest {
         val defaultZone = TimeZone.getDefault()
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
         try {
-            showOnePhotoLibrary(connected = false).use {
-                compose.onNodeWithTag("cell-1").performClick()
-                val photo = item(1, Instant.ofEpochMilli(1_792_000_000_000))
+            useFakeImages()
+            Robolectric.setupContentProvider(MonthEndPhotoMediaProvider::class.java, MediaStore.AUTHORITY)
+            launch(connected = false).use { scenario ->
+                awaitTag("cell-1")
+                val photo = item(1, MONTH_END_PHOTO)
                 val locale = app.resources.configuration.locales[0]
-                compose.onNodeWithTag("timestamp").assertTextEquals(DateLabels(locale, TimeZone.getTimeZone("UTC").toZoneId()).timestamp(photo))
+                val utc = DateLabels(locale, ZoneOffset.UTC)
+                val tokyo = DateLabels(locale, ZoneId.of("Asia/Tokyo"))
+                fun header(labels: DateLabels) = labels.header(ZoomLevel.SMALL, photo)!!.let { "${it.name} ${it.year}" }
+                scenario.onActivity { ViewModelProvider(it)[PhotosViewModel::class.java].setZoomLevel(ZoomLevel.SMALL) }
+                awaitText(header(utc))
+                compose.onNodeWithTag("cell-1").performClick()
+                compose.onNodeWithTag("timestamp").assertTextEquals(utc.timestamp(photo))
 
-                val tokyo = TimeZone.getTimeZone("Asia/Tokyo")
-                changeTimeZone(app, tokyo)
-                compose.onNodeWithTag("timestamp").assertTextEquals(DateLabels(locale, tokyo.toZoneId()).timestamp(photo))
+                changeTimeZone(app, TimeZone.getTimeZone("Asia/Tokyo"))
+                compose.onNodeWithTag("timestamp").assertTextEquals(tokyo.timestamp(photo))
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                // The grid groups the photo under the new zone's month.
+                awaitText(header(tokyo))
+                compose.onNodeWithText(header(utc)).assertDoesNotExist()
             }
         } finally {
             TimeZone.setDefault(defaultZone)

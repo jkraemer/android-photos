@@ -21,6 +21,7 @@ import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.ServerTimeline
+import net.jkraemer.photos.core.Timeline
 import net.jkraemer.photos.core.inTimelineOrder
 import net.jkraemer.photos.core.libraryItems
 import net.jkraemer.photos.immich.LocalFiles
@@ -40,11 +41,14 @@ class LibraryRepository(
     private val zone: Flow<ZoneId>,
 ) : MediaRepository {
     @OptIn(ExperimentalCoroutinesApi::class)
-    override fun timeline(): Flow<List<MediaItem>> =
+    override fun timeline(): Flow<Timeline> =
         // Phone files start as null, so the camera roll does not wait for their query.
-        combine(cameraRoll.timeline(), server.timeline, phoneFiles().onStart { emit(null) }, zone, ::Inputs)
+        // The zone goes out with the list ordered in it, so the date labels never show it earlier.
+        combine(cameraRoll.timeline(), server.timeline, phoneFiles().onStart { emit(null) }, zone) { roll, timeline, files, zone ->
+            Inputs(roll.items, timeline, files, zone)
+        }
             .mapLatest { (roll, timeline, files, zone) ->
-                if (timeline == null || files == null) roll.inTimelineOrder(zone) else merged(roll, timeline, files, zone)
+                Timeline(if (timeline == null || files == null) roll.inTimelineOrder(zone) else merged(roll, timeline, files, zone), zone)
             }
             .flowOn(Dispatchers.Default)
 
