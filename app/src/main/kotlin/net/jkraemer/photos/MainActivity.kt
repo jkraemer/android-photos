@@ -47,7 +47,6 @@ import coil3.compose.setSingletonImageLoaderFactory
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import java.io.IOException
-import java.time.ZoneId
 import kotlinx.coroutines.Job
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
@@ -154,7 +153,7 @@ class MainActivity : ComponentActivity() {
                                         application.timelineRepository,
                                         MediaStoreLocalFiles(resolver),
                                         application.captureOffsets::offsetOf,
-                                        ZoneId::systemDefault,
+                                        application::zone,
                                     )
                                     PhotosViewModel(library)
                                 }
@@ -278,7 +277,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun rememberDateLabels(): DateLabels {
         val locale = LocalConfiguration.current.locales[0]
-        return remember(locale) { DateLabels(locale, ZoneId.systemDefault()) }
+        return remember(locale) { DateLabels(locale, (application as PhotosApplication).zone) }
     }
 
     /** The camera roll, merged with [connection]'s timeline, which is refreshed each time the app comes to the front. */

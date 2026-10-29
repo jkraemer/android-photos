@@ -8,6 +8,7 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.io.File
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.jkraemer.photos.immich.AlbumRepository
 import net.jkraemer.photos.immich.ConnectionStore
@@ -66,6 +67,12 @@ class PhotosApplication : Application() {
     val timelineRepository: TimelineRepository by lazy {
         TimelineRepository(immichClient, File(filesDir, "immich-timeline")) { connection.value?.serverUrl }
     }
+
+    /**
+     * The phone's zone, read once per process: the Library is ordered in it and its date labels show it,
+     * so both take it from here and never mix two zones.
+     */
+    val zone: ZoneId = ZoneId.systemDefault()
 
     /** Capture offsets of phone-only photos; one per process, since it remembers every offset it has read. */
     val captureOffsets by lazy { ExifCaptureOffsets(contentResolver) }

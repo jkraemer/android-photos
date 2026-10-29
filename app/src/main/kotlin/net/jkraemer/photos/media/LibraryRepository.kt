@@ -28,7 +28,8 @@ import net.jkraemer.photos.immich.TimelineRepository
 /**
  * The Library: the camera roll merged with the server's stored timeline. The camera roll shows as it
  * is until the server's timeline and the phone's files are both in hand; the merged list follows.
- * [offsets] gives a phone-only photo's capture offset (EXIF, blocking IO); [zone] is the phone's zone.
+ * [offsets] gives a phone-only photo's capture offset (EXIF, blocking IO); [zone] is the phone's zone, the one
+ * its date labels show.
  */
 class LibraryRepository(
     private val cameraRoll: MediaRepository,
