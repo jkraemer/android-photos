@@ -2,6 +2,7 @@ package net.jkraemer.photos.ui.detail
 
 import android.content.ClipboardManager
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,6 +17,7 @@ import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.InfoFormat
 import net.jkraemer.photos.core.InfoText
 import net.jkraemer.photos.core.MediaMetadata
+import net.jkraemer.photos.core.Presence
 import net.jkraemer.photos.item
 import net.jkraemer.photos.pixelMetadata
 import org.junit.Assert.assertEquals
@@ -72,6 +74,25 @@ class InfoPanelTest {
         compose.onNodeWithTag("info-exposure").assertExists()
         compose.onNodeWithTag("info-location").assertExists()
         compose.onNodeWithText("Burg auf Fehmarn, Germany", useUnmergedTree = true).assertExists()
+    }
+
+    private fun assertPresenceIcon(presence: Presence, description: String) {
+        show(format.text(MediaMetadata("a.png", "image/png"), takenAt.copy(presence = presence), labels))
+        compose.onNodeWithTag("info-presence").assertContentDescriptionEquals(description)
+    }
+
+    @Test fun `the date card says a backed-up photo is on the phone and in Immich`() =
+        assertPresenceIcon(Presence.PHONE_AND_SERVER, "On this phone and in Immich")
+
+    @Test fun `the date card says a local-only photo is only on the phone`() =
+        assertPresenceIcon(Presence.PHONE_ONLY, "Only on this phone")
+
+    @Test fun `the date card says a server-only photo is in Immich`() =
+        assertPresenceIcon(Presence.SERVER_ONLY, "In Immich")
+
+    @Test fun `a photo of unknown presence shows no presence icon`() {
+        show(format.text(MediaMetadata("a.png", "image/png"), takenAt, labels))
+        compose.onNodeWithTag("info-presence").assertDoesNotExist()
     }
 
     @Test fun `missing fields leave their lines out`() {

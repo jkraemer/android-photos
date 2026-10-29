@@ -41,6 +41,7 @@ import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.Presence
 import net.jkraemer.photos.core.mediaStoreId
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
@@ -590,6 +591,23 @@ class DetailScreenTest {
         compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(item(0, start.plusSeconds(3600))))
         assertEquals(emptyList<MediaId?>(), closed)
         assertTrue(requested().toString(), "https://immich.areca.cx/api/assets/abc/thumbnail?size=preview" in requested())
+    }
+
+    @Test fun `a backed-up phone photo has no delete button`() {
+        items = hourly.map { it.copy(presence = Presence.PHONE_AND_SERVER) }
+        open(10, recordingActions)
+        compose.onNodeWithContentDescription("Share").assertExists()
+        compose.onNodeWithContentDescription("Delete").assertDoesNotExist()
+    }
+
+    @Test fun `trash disappears when the open photo becomes a twin`() {
+        items = hourly.map { it.copy(presence = Presence.PHONE_ONLY) }
+        open(10, recordingActions)
+        compose.onNodeWithContentDescription("Delete").assertExists()
+        items = hourly.map { it.copy(presence = Presence.PHONE_AND_SERVER) }
+        compose.waitForIdle()
+        showsItem(10)
+        compose.onNodeWithContentDescription("Delete").assertDoesNotExist()
     }
 
     @Test fun `without a trash action there is no delete button`() {

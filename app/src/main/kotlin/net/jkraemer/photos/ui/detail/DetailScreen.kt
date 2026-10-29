@@ -78,6 +78,7 @@ import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.InfoFormat
 import net.jkraemer.photos.core.InfoText
+import net.jkraemer.photos.core.canTrash
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
@@ -393,7 +394,7 @@ fun DetailScreen(
                 IconButton(onClick = { actions.share(current) }) {
                     Icon(Icons.Filled.Share, contentDescription = "Share", tint = Color.White)
                 }
-                actions.trash?.let { trash ->
+                actions.trash?.takeIf { current.canTrash }?.let { trash ->
                     IconButton(onClick = { trash(current) }) {
                         Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White)
                     }

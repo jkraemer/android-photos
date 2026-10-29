@@ -90,6 +90,11 @@ class PhotoInfoTest {
         uk.text(MediaMetadata("a.png", "image/png"), item(1, Instant.parse("2026-10-22T08:00:00Z")), labels),
     )
 
+    @Test fun `the presence comes from the item`() = assertEquals(
+        Presence.PHONE_ONLY,
+        uk.text(MediaMetadata("a.png", "image/png"), item(1, Instant.parse("2026-10-22T08:00:00Z")).copy(presence = Presence.PHONE_ONLY), labels).presence,
+    )
+
     @Test fun `a full photo fills every line`() = assertEquals(
         InfoText(
             "Thursday · 22 Oct 2026 · 10:00", "PXL_20261025_025836525.jpg", "Google Pixel 10 Pro", "JPEG",

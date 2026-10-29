@@ -3,6 +3,13 @@ package net.jkraemer.photos.ui.grid
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
+import net.jkraemer.photos.core.Presence
+import net.jkraemer.photos.ui.CloudOffIcon
+import net.jkraemer.photos.ui.StackIcon
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -304,13 +311,39 @@ private fun Cell(item: MediaItem, level: ZoomLevel, thumbnailPx: Int, onClick: (
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        if (item.kind == MediaKind.VIDEO && level.showsVideoDuration) {
+        if (item.kind == MediaKind.VIDEO && level.showsBadges) {
             Text(
                 formatDuration(item.durationMs),
                 Modifier.align(Alignment.BottomEnd).padding(4.dp),
-                style = TextStyle(color = Color.White, fontSize = 12.sp, shadow = Shadow(Color.Black, blurRadius = 4f)),
+                style = BADGE_TEXT,
             )
         }
+        if (level.showsBadges) {
+            val stackCount = item.stackCount
+            if (stackCount != null) {
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    BadgeIcon(StackIcon)
+                    Text(stackCount.toString(), Modifier.testTag("stack-${item.id.key}"), style = BADGE_TEXT)
+                }
+            } else if (item.presence == Presence.PHONE_ONLY) {
+                BadgeIcon(CloudOffIcon, Modifier.align(Alignment.TopEnd).padding(4.dp).testTag("local-only-${item.id.key}"))
+            }
+        }
+    }
+}
+
+private val BADGE_TEXT = TextStyle(color = Color.White, fontSize = 12.sp, shadow = Shadow(Color.Black, blurRadius = 4f))
+
+/** A white icon over a dark offset copy, which stands in for the duration's text shadow and keeps it readable over any photo. */
+@Composable
+private fun BadgeIcon(icon: ImageVector, modifier: Modifier = Modifier) {
+    Box(modifier) {
+        Icon(icon, contentDescription = null, tint = Color.Black.copy(alpha = 0.6f), modifier = Modifier.padding(start = 1.dp, top = 1.dp).size(14.dp))
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
     }
 }
 

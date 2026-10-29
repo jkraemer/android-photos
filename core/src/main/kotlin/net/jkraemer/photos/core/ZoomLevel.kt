@@ -11,7 +11,7 @@ enum class ZoomLevel(
     val portraitColumns: Int,
     val dateContext: DateContext,
     val gapDp: Int,
-    val showsVideoDuration: Boolean,
+    val showsBadges: Boolean,
 ) {
     LARGE(3, DateContext.FLOATING_DAY, 2, true),
     MEDIUM(5, DateContext.FLOATING_MONTH, 2, true),

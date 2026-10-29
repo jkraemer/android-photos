@@ -48,6 +48,8 @@ data class InfoText(
     val dimensions: String?,
     val exposure: List<String>,
     val location: GeoPoint?,
+    /** Where the photo lives; null where that is not known (no server in play). */
+    val presence: Presence? = null,
 )
 
 private const val SEPARATOR = " · "
@@ -69,6 +71,7 @@ class InfoFormat(private val locale: Locale) {
         dimensions = dimensionsLine(meta),
         exposure = exposureRow(meta),
         location = meta.location,
+        presence = item.presence,
     )
 
     /** Make and model, without repeating the make when the model already starts with it. */

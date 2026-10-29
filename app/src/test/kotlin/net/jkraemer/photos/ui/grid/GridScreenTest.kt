@@ -35,6 +35,7 @@ import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.Presence
 import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.item
 import net.jkraemer.photos.useFakeImages
@@ -81,6 +82,26 @@ class GridScreenTest {
 
     private fun awaitTag(tag: String) = compose.waitUntil(5_000) {
         compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun `a local-only photo shows the cloud-off badge at large and medium only`() {
+        val items = daily(3).mapIndexed { i, it ->
+            it.copy(presence = if (i == 2) Presence.PHONE_ONLY else Presence.PHONE_AND_SERVER)
+        }
+        show(items, ZoomLevel.LARGE)
+        compose.onNodeWithTag("local-only-3", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("local-only-2", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun `the cloud-off badge is left out at small`() {
+        show(daily(3).map { it.copy(presence = Presence.PHONE_ONLY) }, ZoomLevel.SMALL)
+        compose.onNodeWithTag("local-only-3", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun `a stack shows its count`() {
+        show(daily(2).let { it.dropLast(1) + it.last().copy(stackCount = 5) })
+        compose.onNodeWithTag("stack-2", useUnmergedTree = true).assertTextEquals("5")
+        compose.onNodeWithTag("stack-1", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test fun `opens at the newest items`() {
