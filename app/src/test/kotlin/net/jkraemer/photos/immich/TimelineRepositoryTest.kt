@@ -440,13 +440,13 @@ class TimelineRepositoryTest {
     @Test fun `new phone names are looked up once`() = runBlocking {
         twoMonths()
         named += searchItem("a", "IMG_1.jpg")
-        named += searchItem("x", "IMG_7.jpg")
+        named += searchItem("b", "IMG_7.jpg")
         repository.refresh(setOf("IMG_1.jpg"))
         repository.refresh(setOf("IMG_1.jpg", "IMG_7.jpg"))
         repository.refresh(setOf("IMG_1.jpg", "IMG_7.jpg"))
 
         assertEquals(listOf(listOf("IMG_1.jpg"), listOf("IMG_7.jpg")), namesAsked)
-        assertEquals(setOf("a", "x"), repository.timeline.value!!.hits.map { it.details.id }.toSet())
+        assertEquals(setOf("a", "b"), repository.timeline.value!!.hits.map { it.details.id }.toSet())
     }
 
     @Test fun `a changed phone file is looked up again and replaces its hit`() = runBlocking {
@@ -490,15 +490,54 @@ class TimelineRepositoryTest {
         twoMonths()
         named += searchItem("a", "IMG_1.jpg")
         repository.refresh(setOf("IMG_1.jpg"))
-        // Deleted without the trash: the month shrinks, and no change search finds it.
+        // Deleted without the trash: the month shrinks, and no change search finds it. Its stack, of two,
+        // goes with it, as Immich deletes a stack whose primary is deleted when one asset would be left.
         overviewEtag = "\"o2\""
         serve("2026-10-01", "\"m10b\"", "b")
+        stacks = "[]"
         named.clear()
 
         repository.refresh(setOf("IMG_1.jpg"))
 
         assertEquals(emptyList<String>(), repository.timeline.value!!.hits.map { it.details.id })
         assertEquals(listOf(listOf("IMG_1.jpg"), listOf("IMG_1.jpg")), namesAsked)
+    }
+
+    @Test fun `an archived twin deleted for good is looked up again and its hit dropped`() = runBlocking {
+        twoMonths()
+        // Archived: the name search finds it, the timeline does not hold it.
+        named += searchItem("archived", "IMG_5.jpg")
+        repository.refresh(setOf("IMG_5.jpg"))
+        assertEquals(listOf("archived"), repository.timeline.value!!.hits.map { it.details.id })
+        // Deleted without the trash: nothing on the server changes that a refresh would see otherwise.
+        named.clear()
+
+        repository.refresh(setOf("IMG_5.jpg"))
+
+        assertEquals(listOf(listOf("IMG_5.jpg"), listOf("IMG_5.jpg")), namesAsked)
+        assertEquals(emptyList<String>(), repository.timeline.value!!.hits.map { it.details.id })
+    }
+
+    @Test fun `an archived twin that still exists is looked up again and kept`() = runBlocking {
+        twoMonths()
+        named += searchItem("archived", "IMG_5.jpg")
+        repository.refresh(setOf("IMG_5.jpg"))
+
+        repository.refresh(setOf("IMG_5.jpg"))
+
+        assertEquals(listOf(listOf("IMG_5.jpg"), listOf("IMG_5.jpg")), namesAsked)
+        assertEquals(listOf("archived"), repository.timeline.value!!.hits.map { it.details.id })
+    }
+
+    @Test fun `a hidden stack member's hit is kept without another lookup`() = runBlocking {
+        twoMonths()
+        named += searchItem("hidden", "IMG_3.jpg")
+        repository.refresh(setOf("IMG_3.jpg"))
+
+        repository.refresh(setOf("IMG_3.jpg"))
+
+        assertEquals(listOf(listOf("IMG_3.jpg")), namesAsked)
+        assertEquals(listOf("hidden"), repository.timeline.value!!.hits.map { it.details.id })
     }
 
     @Test fun `names and hits of files gone from the phone are forgotten`() = runBlocking {

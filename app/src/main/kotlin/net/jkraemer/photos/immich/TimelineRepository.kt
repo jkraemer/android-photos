@@ -190,13 +190,15 @@ class TimelineRepository(
         }
         val stackMembers = client.stacks()
 
-        // An asset that left the timeline without a change hit was deleted for good (trash off, or forced):
-        // its phone file's name is looked up again, which drops the hit that made the file a twin.
-        val timelineIds = months.values.flatMap { m -> m.assets.map { it.id } }.toSet() + changes.map { it.details.id }
-        val deletedIds = before?.months?.values.orEmpty().flatMap { m -> m.assets.map { it.id } }.toSet() - timelineIds
-        val deletedNames = before?.hits.orEmpty().filter { it.details.id in deletedIds }.map { it.details.originalFileName }.toSet()
+        // A hit this refresh did not see again, in the timeline, a change or a stack, may have been deleted
+        // for good (trash off, or forced) without a trace; archived assets never show in the timeline at all.
+        // Its phone file's name is looked up again, which replaces the hit, or drops the one that made the
+        // file a twin.
+        val seenIds = months.values.flatMap { m -> m.assets.map { it.id } }.toSet() + changes.map { it.details.id } +
+            stackMembers.keys + stackMembers.values
+        val unseenNames = before?.hits.orEmpty().filter { it.details.id !in seenIds }.map { it.details.originalFileName }.toSet()
         // Only the phone's current names are kept, so what is stored stays as large as the camera roll.
-        val lookedUp = before?.lookedUpNames.orEmpty().intersect(phoneNames) - deletedNames
+        val lookedUp = before?.lookedUpNames.orEmpty().intersect(phoneNames) - unseenNames
         val toLookUp = (phoneNames - lookedUp) + changes.map { it.details.originalFileName }.filter { it in phoneNames }
         val found = client.assetsNamed(toLookUp)
         val foundIds = found.map { it.details.id }.toSet()
