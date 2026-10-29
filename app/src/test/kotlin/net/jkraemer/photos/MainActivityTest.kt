@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -29,8 +30,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.time.Instant
+import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichConnection
 import okhttp3.mockwebserver.MockWebServer
@@ -204,6 +208,25 @@ class MainActivityTest {
             compose.onNodeWithTag("cell-1").performClick()
             compose.onNodeWithTag("section-library").assertDoesNotExist()
             compose.onNodeWithTag("section-albums").assertDoesNotExist()
+        }
+    }
+
+    @Test fun `dates show in the new zone after a time zone change`() {
+        val defaultZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            showOnePhotoLibrary(connected = false).use {
+                compose.onNodeWithTag("cell-1").performClick()
+                val photo = item(1, Instant.ofEpochMilli(1_792_000_000_000))
+                val locale = app.resources.configuration.locales[0]
+                compose.onNodeWithTag("timestamp").assertTextEquals(DateLabels(locale, TimeZone.getTimeZone("UTC").toZoneId()).timestamp(photo))
+
+                val tokyo = TimeZone.getTimeZone("Asia/Tokyo")
+                changeTimeZone(app, tokyo)
+                compose.onNodeWithTag("timestamp").assertTextEquals(DateLabels(locale, tokyo.toZoneId()).timestamp(photo))
+            }
+        } finally {
+            TimeZone.setDefault(defaultZone)
         }
     }
 

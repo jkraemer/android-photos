@@ -1,11 +1,13 @@
 package net.jkraemer.photos
 
 import java.io.File
+import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -55,7 +57,7 @@ class AlbumsViewModelTest {
         storeDir = File(tmp.root, "immich")
         timelineDir = File(tmp.root, "immich-timeline")
         val client = ImmichClient(OkHttpClient()) { connection.value }
-        val repository = AlbumRepository(client, FakeLocalFiles(), storeDir)
+        val repository = AlbumRepository(client, FakeLocalFiles(), storeDir, flowOf(ZoneOffset.UTC))
         val timeline = TimelineRepository(client, timelineDir) { connection.value?.serverUrl }
         viewModel = AlbumsViewModel(repository, timeline, store, connection)
     }

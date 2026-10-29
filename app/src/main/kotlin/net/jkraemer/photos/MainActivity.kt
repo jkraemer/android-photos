@@ -149,11 +149,11 @@ class MainActivity : ComponentActivity() {
                                     val application = this[APPLICATION_KEY] as PhotosApplication
                                     val resolver = application.contentResolver
                                     val library = LibraryRepository(
-                                        MediaStoreRepository(resolver),
+                                        MediaStoreRepository(resolver) { application.zone.value },
                                         application.timelineRepository,
                                         MediaStoreLocalFiles(resolver),
                                         application.captureOffsets::offsetOf,
-                                        application::zone,
+                                        application.zone,
                                     )
                                     PhotosViewModel(library)
                                 }
@@ -277,7 +277,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun rememberDateLabels(): DateLabels {
         val locale = LocalConfiguration.current.locales[0]
-        return remember(locale) { DateLabels(locale, (application as PhotosApplication).zone) }
+        val zone by (application as PhotosApplication).zone.collectAsStateWithLifecycle()
+        return remember(locale, zone) { DateLabels(locale, zone) }
     }
 
     /** The camera roll, merged with [connection]'s timeline, which is refreshed each time the app comes to the front. */

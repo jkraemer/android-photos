@@ -1,6 +1,10 @@
 package net.jkraemer.photos
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -10,6 +14,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.io.File
 import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import net.jkraemer.photos.immich.AlbumRepository
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichClient
@@ -60,7 +66,7 @@ class PhotosApplication : Application() {
     val immichClient: ImmichClient by lazy { ImmichClient(Call.Factory { http.newCall(it) }) { connection.value } }
 
     val albumRepository: AlbumRepository by lazy {
-        AlbumRepository(immichClient, MediaStoreLocalFiles(contentResolver), File(filesDir, "immich"))
+        AlbumRepository(immichClient, MediaStoreLocalFiles(contentResolver), File(filesDir, "immich"), zone)
     }
 
     /** The Library's server timeline, stored apart from the albums: clearing it empties its directory. */
@@ -69,10 +75,21 @@ class PhotosApplication : Application() {
     }
 
     /**
-     * The phone's zone, read once per process: the Library is ordered in it and its date labels show it,
-     * so both take it from here and never mix two zones.
+     * The phone's zone, which follows a change of it (travel) while the app runs: the Library, the
+     * camera roll and the albums are ordered in it and the date labels show it, so all take it from here
+     * and never mix two zones.
      */
-    val zone: ZoneId = ZoneId.systemDefault()
+    val zone: StateFlow<ZoneId> by lazy {
+        val zone = MutableStateFlow(ZoneId.systemDefault())
+        // Android sets the process's default zone before it announces the change.
+        val changes = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                zone.value = ZoneId.systemDefault()
+            }
+        }
+        registerReceiver(changes, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED), RECEIVER_NOT_EXPORTED)
+        zone.asStateFlow()
+    }
 
     /** Capture offsets of phone-only photos; one per process, since it remembers every offset it has read. */
     val captureOffsets by lazy { ExifCaptureOffsets(contentResolver) }

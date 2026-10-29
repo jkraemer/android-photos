@@ -2,6 +2,7 @@ package net.jkraemer.photos.media
 
 import java.io.File
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -63,6 +64,7 @@ class LibraryRepositoryTest {
     )
     private val offsetsAsked = mutableListOf<Long>()
     private val pixelOffset = ZoneOffset.ofHours(8)
+    private val zone = MutableStateFlow<ZoneId>(ZoneOffset.UTC)
 
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
@@ -118,7 +120,7 @@ class LibraryRepositoryTest {
             synchronized(offsetsAsked) { offsetsAsked += id }
             offsetOf(id)
         },
-        zone = { ZoneOffset.UTC },
+        zone = zone,
     )
 
     private suspend fun CountDownLatch.awaitBriefly() =
@@ -218,6 +220,31 @@ class LibraryRepositoryTest {
             val items = shown.first { it.orEmpty().any { item -> item.id == video.id } }!!
             assertEquals(MediaId.Remote("b"), items[1].id)
             assertEquals(listOf(2L, 2L, 4L, 5L), synchronized(offsetsAsked) { offsetsAsked.toList() })
+        }
+    }
+
+    @Test fun `a new zone re-sorts the camera roll with no new data`() {
+        // 10:00 on its own clock; the other, without an offset, is 12:00 in UTC and 07:00 in New York.
+        val withOffset = item(1, Instant.parse("2026-10-20T10:00:00Z")).copy(utcOffset = ZoneOffset.UTC)
+        val withoutOffset = item(2, Instant.parse("2026-10-20T12:00:00Z"))
+        cameraRoll.set(listOf(withOffset, withoutOffset))
+        watching(library()) { shown ->
+            shown.first { it == listOf(withOffset, withoutOffset) }
+            zone.value = ZoneId.of("America/New_York")
+            shown.first { it == listOf(withoutOffset, withOffset) }
+        }
+    }
+
+    @Test fun `a new zone re-sorts the merged library with no new data`() {
+        // Photo 2 is read as 21:30 on 16 Oct on its own clock; "b", without an offset, is 08:00 in UTC
+        // and 22:00 in Kiribati.
+        val library = library(offsetOf = { ZoneOffset.ofHours(-12) })
+        watching(library) { shown ->
+            library.refresh()
+            val merged = shown.first { it.orEmpty().size == 3 }!!
+            assertEquals(listOf(MediaId.Local(1), MediaId.Remote("b"), MediaId.Local(2)), merged.map { it.id })
+            zone.value = ZoneId.of("Pacific/Kiritimati")
+            shown.first { it.orEmpty().map { item -> item.id } == listOf(MediaId.Local(1), MediaId.Local(2), MediaId.Remote("b")) }
         }
     }
 }

@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,6 +38,7 @@ class AlbumRepository(
     private val client: ImmichClient,
     private val local: LocalFiles,
     private val storeDir: File,
+    private val zone: Flow<ZoneId>,
 ) {
     /** Stored list at once (null if never loaded), then the server's after each successful refresh. */
     fun albums(): Flow<List<ImmichAlbum>?> = flow {
@@ -49,7 +49,10 @@ class AlbumRepository(
         }
     }.flowOn(Dispatchers.IO)
 
-    /** The album's items, stored first, refreshed from the server, twins re-resolved on every MediaStore change. */
+    /**
+     * The album's items, stored first, refreshed from the server, twins re-resolved on every MediaStore
+     * change, ordered again in each new [zone].
+     */
     fun albumItems(albumId: String): Flow<List<MediaItem>?> = channelFlow {
         val data = MutableStateFlow(readAlbum(albumId))
         launch {
@@ -58,8 +61,7 @@ class AlbumRepository(
                 data.value = it
             }
         }
-        data.combine(local.changes().onStart { emit(Unit) }) { current, _ -> current }
-            .map { it?.let { resolved(it) } }
+        combine(data, local.changes().onStart { emit(Unit) }, zone) { current, _, zone -> current?.let { resolved(it, zone) } }
             .collect { send(it) }
     }.flowOn(Dispatchers.IO)
 
@@ -75,10 +77,10 @@ class AlbumRepository(
         storeDir.listFiles()?.forEach { it.delete() }
     }
 
-    private suspend fun resolved(data: AlbumData): List<MediaItem> {
+    private suspend fun resolved(data: AlbumData, zone: ZoneId): List<MediaItem> {
         val candidates = if (data.details.isEmpty()) emptyList() else local.named(data.details.map { it.originalFileName })
         val twins = data.details.mapNotNull { d -> matchLocalTwin(d, candidates)?.let { d.id to it } }.toMap()
-        return albumItems(data.assets, data.details.associateBy { it.id }, twins, ZoneId.systemDefault())
+        return albumItems(data.assets, data.details.associateBy { it.id }, twins, zone)
     }
 
     /** The server's answer, or null (logged once) when it cannot be had or read. */

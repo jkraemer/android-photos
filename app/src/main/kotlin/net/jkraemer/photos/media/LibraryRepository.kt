@@ -21,29 +21,30 @@ import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.ServerTimeline
+import net.jkraemer.photos.core.inTimelineOrder
 import net.jkraemer.photos.core.libraryItems
 import net.jkraemer.photos.immich.LocalFiles
 import net.jkraemer.photos.immich.TimelineRepository
 
 /**
- * The Library: the camera roll merged with the server's stored timeline. The camera roll shows as it
- * is until the server's timeline and the phone's files are both in hand; the merged list follows.
+ * The Library: the camera roll merged with the server's stored timeline. The camera roll shows on its
+ * own until the server's timeline and the phone's files are both in hand; the merged list follows.
  * [offsets] gives a phone-only photo's capture offset (EXIF, blocking IO); [zone] is the phone's zone, the one
- * its date labels show.
+ * its date labels show. A new zone orders the Library again, though it brings no new data.
  */
 class LibraryRepository(
     private val cameraRoll: MediaRepository,
     private val server: TimelineRepository,
     private val local: LocalFiles,
     private val offsets: (Long, MediaKind) -> ZoneOffset?,
-    private val zone: () -> ZoneId,
+    private val zone: Flow<ZoneId>,
 ) : MediaRepository {
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun timeline(): Flow<List<MediaItem>> =
         // Phone files start as null, so the camera roll does not wait for their query.
-        combine(cameraRoll.timeline(), server.timeline, phoneFiles().onStart { emit(null) }, ::Triple)
-            .mapLatest { (roll, timeline, files) ->
-                if (timeline == null || files == null) roll else merged(roll, timeline, files)
+        combine(cameraRoll.timeline(), server.timeline, phoneFiles().onStart { emit(null) }, zone, ::Inputs)
+            .mapLatest { (roll, timeline, files, zone) ->
+                if (timeline == null || files == null) roll.inTimelineOrder(zone) else merged(roll, timeline, files, zone)
             }
             .flowOn(Dispatchers.Default)
 
@@ -69,8 +70,7 @@ class LibraryRepository(
      * A newer camera roll cancels the reads: the one in progress runs to its end (a file read is not
      * interrupted), and the rest are not started.
      */
-    private suspend fun merged(roll: List<MediaItem>, timeline: ServerTimeline, files: List<LocalFile>): List<MediaItem> {
-        val zone = zone()
+    private suspend fun merged(roll: List<MediaItem>, timeline: ServerTimeline, files: List<LocalFile>, zone: ZoneId): List<MediaItem> {
         val phoneOnly = mutableListOf<Long>()
         val withoutOffsets = libraryItems(roll, timeline, files, { phoneOnly += it; null }, zone)
         if (phoneOnly.isEmpty()) return withoutOffsets
@@ -82,3 +82,11 @@ class LibraryRepository(
         return libraryItems(roll, timeline, files, read::get, zone)
     }
 }
+
+/** What the Library is made from; phone [files] are null until read. */
+private data class Inputs(
+    val roll: List<MediaItem>,
+    val timeline: ServerTimeline?,
+    val files: List<LocalFile>?,
+    val zone: ZoneId,
+)

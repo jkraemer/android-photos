@@ -2,9 +2,11 @@ package net.jkraemer.photos.immich
 
 import java.io.File
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.produceIn
@@ -44,6 +46,7 @@ class AlbumRepositoryTest {
     private lateinit var storeDir: File
     private lateinit var repository: AlbumRepository
     private val requests = mutableListOf<String>()
+    private val zone = MutableStateFlow<ZoneId>(ZoneOffset.UTC)
 
     private val assetWithDetails = "ca982e34-a685-4cb8-9768-da50f8630d60"
     private val assetWithoutDetails = "22aab424-2001-4e5a-aa07-c48e88016bcc"
@@ -73,7 +76,7 @@ class AlbumRepositoryTest {
         server.start()
         val connection = ImmichConnection(server.url("/").toString().trimEnd('/'), "test-key")
         storeDir = File(tmp.root, "immich")
-        repository = AlbumRepository(ImmichClient(OkHttpClient(), { connection }), local, storeDir)
+        repository = AlbumRepository(ImmichClient(OkHttpClient(), { connection }), local, storeDir, zone)
     }
 
     @After fun stop() {
@@ -176,6 +179,26 @@ class AlbumRepositoryTest {
         server.shutdown()
         val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first() }
         assertNull(items.single().utcOffset)
+    }
+
+    @Test fun itemsReSortInANewZone() = runBlocking {
+        // "x" is 10:00 on its own clock; "y", without an offset, is 12:00 in UTC and 07:00 in New York.
+        storeDir.mkdirs()
+        File(storeDir, "album-album-1.json").writeText(
+            """{"assets":[{"id":"x","takenAt":"2026-10-20T10:00:00Z","isImage":true,"durationMs":0,"utcOffsetSeconds":0},""" +
+                """{"id":"y","takenAt":"2026-10-20T12:00:00Z","isImage":true,"durationMs":0}],"details":[]}""",
+        )
+        server.shutdown()
+        val emissions = repository.albumItems("album-1").produceIn(this)
+        try {
+            val utc = withTimeout(10_000) { emissions.receiveUntil { it != null }!! }
+            assertEquals(listOf(MediaId.Remote("x"), MediaId.Remote("y")), utc.map { it.id })
+            zone.value = ZoneId.of("America/New_York")
+            val newYork = withTimeout(10_000) { emissions.receiveUntil { items -> items?.map { it.id } != utc.map { it.id } }!! }
+            assertEquals(listOf(MediaId.Remote("y"), MediaId.Remote("x")), newYork.map { it.id })
+        } finally {
+            emissions.cancel()
+        }
     }
 
     @Test fun unknownAlbumOfflineEmitsNull() = runBlocking {

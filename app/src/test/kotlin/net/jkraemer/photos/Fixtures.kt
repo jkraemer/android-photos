@@ -1,11 +1,15 @@
 package net.jkraemer.photos
 
+import android.app.Application
+import android.content.Intent
 import java.time.Instant
+import java.util.TimeZone
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.MediaMetadata
+import org.robolectric.Shadows.shadowOf
 
 fun item(id: Long, takenAt: Instant, kind: MediaKind = MediaKind.IMAGE, durationMs: Long = 0) =
     MediaItem(
@@ -39,3 +43,15 @@ val pixelMetadata = MediaMetadata(
     focalLengthMm = 6.9, focalLength35mm = 24, fNumber = 1.68, exposureTimeSeconds = 82.0 / 15625,
     iso = 51, exposureBiasEv = 0.0, location = GeoPoint(54.5021, 11.2312),
 )
+
+/**
+ * Moves the process to [zone] as Android does: the default zone first, then the announcement, handed
+ * straight to the receivers registered for it (Robolectric's sendBroadcast prints each delivery to stderr).
+ */
+fun changeTimeZone(app: Application, zone: TimeZone) {
+    TimeZone.setDefault(zone)
+    val intent = Intent(Intent.ACTION_TIMEZONE_CHANGED)
+    shadowOf(app).registeredReceivers
+        .filter { it.intentFilter.matchAction(intent.action) }
+        .forEach { it.broadcastReceiver.onReceive(app, intent) }
+}

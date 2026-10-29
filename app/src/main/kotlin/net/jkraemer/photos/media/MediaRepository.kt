@@ -49,7 +49,8 @@ fun ContentResolver.mediaStoreChanges(): Flow<Unit> = callbackFlow {
     awaitClose { unregisterContentObserver(observer) }
 }.debounce(300)
 
-class MediaStoreRepository(private val resolver: ContentResolver) : MediaRepository {
+/** The camera roll, in timeline order in the phone's [zone] as each query finds it. */
+class MediaStoreRepository(private val resolver: ContentResolver, private val zone: () -> ZoneId) : MediaRepository {
     private val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
     override fun timeline(): Flow<List<MediaItem>> =
@@ -65,7 +66,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) : MediaReposit
     // trashed rows out by itself.
     private fun query(): List<MediaItem> =
         resolver.query(collection, PROJECTION, SELECTION, SELECTION_ARGS, null)
-            ?.use { itemsFrom(it) }
+            ?.use { itemsFrom(it, zone()) }
             .orEmpty()
 
     companion object {
@@ -86,7 +87,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) : MediaReposit
             "${FileColumns.MIME_TYPE} != ?"
         val SELECTION_ARGS = arrayOf("DCIM/Camera/", "image/x-adobe-dng")
 
-        fun itemsFrom(cursor: Cursor): List<MediaItem> {
+        fun itemsFrom(cursor: Cursor, zone: ZoneId): List<MediaItem> {
             val id = cursor.getColumnIndexOrThrow(FileColumns._ID)
             val type = cursor.getColumnIndexOrThrow(FileColumns.MEDIA_TYPE)
             val mime = cursor.getColumnIndexOrThrow(FileColumns.MIME_TYPE)
@@ -108,7 +109,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) : MediaReposit
                     ),
                 )
             }
-            return items.inTimelineOrder(ZoneId.systemDefault())
+            return items.inTimelineOrder(zone)
         }
     }
 }

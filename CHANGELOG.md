@@ -24,6 +24,8 @@ User-visible changes, in the spirit of [Keep a Changelog](https://keepachangelog
   the phone, or only in Immich.
 - Days and months follow the time zone each photo was taken in, in the
   Library and in albums; the info panel shows the local time it was taken.
+  Photos whose time zone is unknown show in the phone's, which dates
+  follow at once when it changes.
 
 ### Changed
 
