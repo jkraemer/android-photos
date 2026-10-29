@@ -74,6 +74,26 @@ class LibraryTimelineTest {
     }
 
     @Test
+    fun `among files of the same name the twin matches size and time, and the camera roll's wins`() {
+        val result = merge(
+            listOf(item(1, at), item(2, at.plusSeconds(5)), item(3, at)),
+            server(listOf(asset("a")), hits = listOf(hit("a", "IMG_1.jpg"))),
+            listOf(
+                file(9, "IMG_1.jpg", inCameraRoll = false),
+                file(2, "IMG_1.jpg", at.plusSeconds(5)),
+                LocalFile(3, "IMG_1.jpg", 200, at, inCameraRoll = true),
+                file(1, "IMG_1.jpg"),
+            ),
+        )
+
+        assertEquals(
+            listOf(Presence.PHONE_AND_SERVER, Presence.PHONE_ONLY, Presence.PHONE_ONLY),
+            listOf(MediaId.Local(1), MediaId.Local(2), MediaId.Local(3)).map { id -> result.single { it.id == id }.presence },
+        )
+        assertEquals(3, result.size)
+    }
+
+    @Test
     fun `a twin outside the camera roll stays a server item shown from the phone`() {
         val result = merge(
             emptyList(),

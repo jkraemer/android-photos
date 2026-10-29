@@ -32,9 +32,11 @@ fun libraryItems(
     val twinHitIdByFile = mutableMapOf<Long, String>()
     val twinFileByAsset = mutableMapOf<String, LocalFile>()
     val assetsById = server.assets.associateBy { it.id }
+    // A twin shares its file name, so each hit is matched against that name's files alone.
+    val phoneFilesByName = phoneFiles.groupBy { it.displayName }
     // Hits of timeline assets first, so a file two hits match is claimed by the asset the timeline shows.
     for (hit in server.hits.filterNot { it.isTrashed }.sortedBy { it.details.id !in assetsById }) {
-        val twin = matchLocalTwin(hit.details, phoneFiles) ?: continue
+        val twin = matchLocalTwin(hit.details, phoneFilesByName[hit.details.originalFileName].orEmpty()) ?: continue
         twinHitIdByFile.putIfAbsent(twin.mediaStoreId, hit.details.id)
         twinFileByAsset[hit.details.id] = twin
     }
