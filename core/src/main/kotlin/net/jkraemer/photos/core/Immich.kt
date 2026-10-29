@@ -3,6 +3,7 @@ package net.jkraemer.photos.core
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 data class ServerVersion(val major: Int, val minor: Int, val patch: Int) {
     /** The album and metadata endpoints this app uses exist from 3.3 on. */
@@ -21,7 +22,14 @@ data class ImmichAlbum(
 )
 
 /** One album member as the album's timeline lists it (works for other users' photos too). */
-data class ImmichAsset(val id: String, val takenAt: Instant, val isImage: Boolean, val durationMs: Long)
+data class ImmichAsset(
+    val id: String,
+    val takenAt: Instant,
+    val isImage: Boolean,
+    val durationMs: Long,
+    val utcOffset: ZoneOffset? = null,
+    val stackCount: Int? = null,
+)
 
 /** What Immich knows about an asset's file and EXIF (from metadata search). */
 data class ImmichAssetDetails(
@@ -77,6 +85,7 @@ fun albumItems(
             mimeType = details[it.id]?.mimeType ?: if (it.isImage) "image/jpeg" else "video/mp4",
             durationMs = it.durationMs,
             localTwin = twins[it.id],
+            utcOffset = it.utcOffset,
         )
     }.inTimelineOrder(zone)
 

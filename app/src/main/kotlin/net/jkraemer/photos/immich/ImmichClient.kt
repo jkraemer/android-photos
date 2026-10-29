@@ -5,6 +5,7 @@ import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.ImmichAlbum
@@ -160,12 +161,18 @@ private fun parseBucket(json: JSONObject): List<ImmichAsset> {
     val createdAt = json.getJSONArray("fileCreatedAt")
     val isImage = json.getJSONArray("isImage")
     val duration = json.getJSONArray("duration")
+    val offsetHours = json.optJSONArray("localOffsetHours")
+    val stack = json.optJSONArray("stack")
     return (0 until ids.length()).map {
         ImmichAsset(
             id = ids.getString(it),
             takenAt = LocalDateTime.parse(createdAt.getString(it)).toInstant(ZoneOffset.UTC),
             isImage = isImage.getBoolean(it),
             durationMs = if (duration.isNull(it)) 0 else duration.getLong(it),
+            utcOffset = offsetHours?.takeUnless { h -> h.isNull(it) }
+                ?.let { h -> ZoneOffset.ofTotalSeconds((h.getDouble(it) * 3600).roundToInt()) },
+            // A stack entry is [primary asset id, asset count]; the count may arrive as a string.
+            stackCount = stack?.optJSONArray(it)?.optString(1)?.toIntOrNull(),
         )
     }
 }

@@ -2,6 +2,7 @@ package net.jkraemer.photos.immich
 
 import java.io.File
 import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterNotNull
@@ -148,6 +149,24 @@ class AlbumRepositoryTest {
         val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first() }
         assertEquals(3, items.size)
         assertEquals(7L, items.single { it.id == MediaId.Remote(assetWithDetails) }.localTwin)
+    }
+
+    @Test fun storedItemsKeepTheirCaptureOffset() = runBlocking {
+        repository.albumItems("album-1").nonNull().first { storeDir.resolve("album-album-1.json").exists() }
+        server.shutdown()
+        val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first() }
+        assertEquals(ZoneOffset.UTC, items.single { it.id == MediaId.Remote(assetWithDetails) }.utcOffset)
+        assertEquals(ZoneOffset.ofHours(8), items.single { it.id == MediaId.Remote(assetWithoutDetails) }.utcOffset)
+    }
+
+    @Test fun storedAlbumWithoutOffsetsStillReads() = runBlocking {
+        storeDir.mkdirs()
+        File(storeDir, "album-album-1.json").writeText(
+            """{"assets":[{"id":"x","takenAt":"2026-10-15T13:14:22Z","isImage":true,"durationMs":0}],"details":[]}""",
+        )
+        server.shutdown()
+        val items = withTimeout(10_000) { repository.albumItems("album-1").nonNull().first() }
+        assertNull(items.single().utcOffset)
     }
 
     @Test fun unknownAlbumOfflineEmitsNull() = runBlocking {

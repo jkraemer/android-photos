@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -163,7 +164,9 @@ private fun albumDataToJson(data: AlbumData) = JSONObject()
             data.assets.forEach {
                 put(
                     JSONObject().put("id", it.id).put("takenAt", it.takenAt.toString())
-                        .put("isImage", it.isImage).put("durationMs", it.durationMs),
+                        .put("isImage", it.isImage).put("durationMs", it.durationMs)
+                        .put("utcOffsetSeconds", it.utcOffset?.totalSeconds)
+                        .put("stackCount", it.stackCount),
                 )
             }
         },
@@ -177,6 +180,8 @@ private fun albumDataFromJson(json: JSONObject) = AlbumData(
             takenAt = Instant.parse(it.getString("takenAt")),
             isImage = it.getBoolean("isImage"),
             durationMs = it.getLong("durationMs"),
+            utcOffset = if (it.isNull("utcOffsetSeconds")) null else ZoneOffset.ofTotalSeconds(it.getInt("utcOffsetSeconds")),
+            stackCount = if (it.isNull("stackCount")) null else it.getInt("stackCount"),
         )
     },
     details = json.getJSONArray("details").objects().map(::detailsFromJson),

@@ -75,6 +75,11 @@ class ImmichTest {
         )
     }
 
+    @Test fun albumItemsCarryTheCaptureOffset() {
+        val assets = listOf(ImmichAsset("a", Instant.parse("2026-05-29T09:00:00Z"), isImage = true, durationMs = 0, utcOffset = ZoneOffset.ofHours(8)))
+        assertEquals(ZoneOffset.ofHours(8), albumItems(assets, emptyMap(), emptyMap(), ZoneOffset.UTC).single().utcOffset)
+    }
+
     @Test fun nextCoverWraps() {
         val (a, b, c) = listOf("a", "b", "c").map { MediaId.Remote(it) }
         val all = listOf(a, b, c)

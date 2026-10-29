@@ -1,6 +1,7 @@
 package net.jkraemer.photos.immich
 
 import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import net.jkraemer.photos.core.ServerVersion
 import net.jkraemer.photos.media.ApiKeyInterceptor
@@ -55,6 +56,27 @@ class ImmichClientTest {
         assertEquals(listOf(0L, 0L, 26400L), assets.map { it.durationMs })
         assertEquals("/api/timeline/buckets?albumId=album-1", server.takeRequest().path)
         assertEquals("/api/timeline/bucket?albumId=album-1&timeBucket=2026-10-01", server.takeRequest().path)
+    }
+
+    @Test fun bucketCarriesOffsetsAndStacks() = runBlocking {
+        respond("""[{"timeBucket":"2026-10-01","count":2}]""")
+        respond(
+            """{"id":["a","b"],"fileCreatedAt":["2026-10-26T10:03:06.256","2026-10-26T10:02:51"],
+            "isImage":[true,true],"duration":[null,null],"localOffsetHours":[8,5.5],"stack":[["s1","3"],null]}""",
+        )
+        val assets = client.albumAssets("album")
+        assertEquals(ZoneOffset.ofHours(8), assets[0].utcOffset)
+        assertEquals(ZoneOffset.ofHoursMinutes(5, 30), assets[1].utcOffset)
+        assertEquals(3, assets[0].stackCount)
+        assertNull(assets[1].stackCount)
+    }
+
+    @Test fun bucketWithoutOffsetOrStackColumnsParsesToNull() = runBlocking {
+        respond("""[{"timeBucket":"2026-10-01","count":1}]""")
+        respond("""{"id":["a"],"fileCreatedAt":["2026-10-26T10:02:51"],"isImage":[true],"duration":[null]}""")
+        val asset = client.albumAssets("album").single()
+        assertNull(asset.utcOffset)
+        assertNull(asset.stackCount)
     }
 
     @Test fun albumAssetDetailsFollowsCursor() = runBlocking {
