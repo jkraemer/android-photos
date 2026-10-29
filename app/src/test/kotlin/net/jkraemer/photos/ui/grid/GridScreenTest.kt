@@ -383,6 +383,19 @@ class GridScreenTest {
         compose.onNodeWithTag("floating-date").assertIsDisplayed()
     }
 
+    @Test fun `the floating date sits below the caller's controls`() {
+        compose.setContent {
+            GridScreen(
+                daily(100), ZoomLevel.LARGE, labels, top, onAnchorChange = {}, onLevelChange = {}, onOpen = {},
+                header = hero, controlsHeight = 64.dp,
+            )
+        }
+        awaitTag("cell-1")
+        compose.onNodeWithTag("grid").performScrollToIndex(60)
+        compose.waitForIdle()
+        assertTrue("floating date at ${topOf("floating-date")}", topOf("floating-date") >= 64f)
+    }
+
     @Test fun `a header shows before its items arrive and stays the same one`() {
         var items by mutableStateOf(emptyList<MediaItem>())
         var mounts = 0

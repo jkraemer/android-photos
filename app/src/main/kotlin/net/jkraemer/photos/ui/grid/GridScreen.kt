@@ -50,6 +50,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -70,6 +71,7 @@ import net.jkraemer.photos.core.formatDuration
 import net.jkraemer.photos.core.newestFullyVisible
 import net.jkraemer.photos.media.LocalMediaSources
 import net.jkraemer.photos.media.thumbnailSizePx
+import net.jkraemer.photos.ui.fadesUnderControls
 
 /**
  * The items and grid entries the screen shows, built together so the grid
@@ -91,7 +93,9 @@ private class PinchFocus(val itemIndex: Int, val offsetY: Int)
  * The camera roll as a vertical timeline, oldest top-left and newest
  * bottom-right, at [level]. Opens at [anchor] and reports its position back
  * through [onAnchorChange] as the user scrolls. A [header] scrolls with the
- * grid, full width above the first entry.
+ * grid, full width above the first entry. With the caller's controls
+ * [controlsHeight] tall under the status bar, the floating date sits below
+ * them and month or year labels fade out before reaching them.
  */
 @Composable
 fun GridScreen(
@@ -103,6 +107,7 @@ fun GridScreen(
     onLevelChange: (ZoomLevel) -> Unit,
     onOpen: (MediaId) -> Unit,
     modifier: Modifier = Modifier,
+    controlsHeight: Dp = 0.dp,
     header: (@Composable () -> Unit)? = null,
 ) {
     val gridState = rememberLazyGridState()
@@ -212,7 +217,10 @@ fun GridScreen(
                 if (entry is GridEntry.Header) {
                     stickyHeader(key = "h-${current.items[entry.firstItemIndex].id.key}", contentType = GridEntry.Header::class) {
                         Box(Modifier.fillMaxWidth().height(1.dp).zIndex(1f).wrapContentHeight(Alignment.Top, unbounded = true)) {
-                            HeaderLabel(labels.header(level, current.items[entry.firstItemIndex].takenAt)!!)
+                            HeaderLabel(
+                                labels.header(level, current.items[entry.firstItemIndex].takenAt)!!,
+                                if (controlsHeight > 0.dp) Modifier.fadesUnderControls(controlsHeight) else Modifier,
+                            )
                         }
                     }
                     start++
@@ -241,6 +249,7 @@ fun GridScreen(
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)))
                     .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = controlsHeight)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Text(
@@ -260,8 +269,8 @@ fun GridScreen(
 
 /** A month or year headline; its half-transparent backing keeps it readable over the photos. */
 @Composable
-private fun HeaderLabel(headline: Headline) {
-    Box(Modifier.padding(start = 4.dp, top = 4.dp)) {
+private fun HeaderLabel(headline: Headline, modifier: Modifier = Modifier) {
+    Box(modifier.padding(start = 4.dp, top = 4.dp)) {
         Text(
             buildAnnotatedString {
                 append(headline.name)

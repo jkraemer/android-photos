@@ -62,6 +62,7 @@ import net.jkraemer.photos.media.LocalMediaSources
 import net.jkraemer.photos.media.MediaSources
 import net.jkraemer.photos.media.TextRecognizer
 import net.jkraemer.photos.ui.detail.DetailActions
+import net.jkraemer.photos.ui.fadesUnderControls
 import net.jkraemer.photos.ui.detail.DetailScreen
 import net.jkraemer.photos.ui.detail.InfoSource
 import net.jkraemer.photos.ui.grid.GridScreen
@@ -71,6 +72,9 @@ private const val COVER_CROSSFADE_MS = 400
 
 /** The cover's height for its width, as in the iPhone's album view. */
 private const val COVER_HEIGHT_PER_WIDTH = 1.2f
+
+/** The back button's row under the status bar: the button and its padding above and below. */
+private val CONTROLS_HEIGHT = 64.dp
 
 /**
  * One album: its cover with name and item count, then its [items] in the
@@ -120,7 +124,10 @@ fun AlbumScreen(
     BackHandler(enabled = shown, onBack = onBack)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // Shown before the items are known too, so the cover stays in place as they arrive.
-        GridScreen(items.orEmpty(), level, labels, anchor, onAnchorChange, onLevelChange, onOpen, header = hero)
+        GridScreen(
+            items.orEmpty(), level, labels, anchor, onAnchorChange, onLevelChange, onOpen,
+            controlsHeight = CONTROLS_HEIGHT, header = hero,
+        )
         if (openItemId == null) {
             IconButton(
                 onClick = onBack,
@@ -176,7 +183,12 @@ private fun AlbumHero(album: ImmichAlbum, cover: MediaId?, coverModel: (MediaId)
                 )
             }
         }
-        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Column(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .fadesUnderControls(CONTROLS_HEIGHT),
+        ) {
             Text(
                 album.name,
                 style = TextStyle(color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, shadow = shadow),
