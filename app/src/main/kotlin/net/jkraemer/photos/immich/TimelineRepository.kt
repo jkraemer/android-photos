@@ -40,11 +40,12 @@ private val WATERMARK_OVERLAP = Duration.ofMinutes(1)
 private data class StoredMonth(val etag: String?, val assets: List<ImmichAsset>)
 
 /**
- * The server timeline as last fetched, with what a refresh needs to ask only for changes: the overview's
+ * [serverUrl]'s timeline as last fetched, with what a refresh needs to ask only for changes: the overview's
  * ETag and counts, the server time changes are searched from, and the phone file names already looked up.
  * [months] holds every month of [counts].
  */
 private data class StoredTimeline(
+    val serverUrl: String,
     val overviewEtag: String?,
     val counts: List<MonthCount>,
     val watermark: Instant,
@@ -61,12 +62,14 @@ private data class StoredTimeline(
 /**
  * The Immich server's library timeline, kept in [storeDir] and refreshed cheaply: an unchanged server
  * costs one conditional overview and one change search, and only months that changed are fetched again.
- * A refresh that fails leaves what is stored untouched.
+ * A refresh that fails leaves what is stored untouched. [server] is the connected server's URL, null
+ * without a connection. What is stored belongs to the server it came from: another server's is neither
+ * shown nor refreshed from, and a refresh whose server is switched while it runs stores nothing.
  */
 class TimelineRepository(
     private val client: ImmichClient,
     private val storeDir: File,
-    private val connected: () -> Boolean,
+    private val server: () -> String?,
 ) {
     private val _timeline = MutableStateFlow<ServerTimeline?>(null)
 
@@ -80,11 +83,11 @@ class TimelineRepository(
     private var running: Job? = null
     private var clearing = false
 
-    /** Reads the stored timeline, once. */
+    /** Reads the stored timeline, once; another server's counts as nothing stored. */
     suspend fun load() {
         lock.withLock {
             if (loaded) return
-            stored = withContext(Dispatchers.IO) { readTimeline() }
+            stored = withContext(Dispatchers.IO) { readTimeline() }?.takeIf { it.serverUrl == server() }
             loaded = true
             _timeline.value = stored?.toServerTimeline()
         }
@@ -93,20 +96,26 @@ class TimelineRepository(
     /**
      * Asks the server what changed and stores it; [phoneNames] are the camera roll's file names, whose
      * server copies are looked up once each. Returns at once while another refresh or [clear] runs.
+     * When the server is switched meanwhile, nothing is stored and the new server is asked instead:
+     * a refresh asked for the new one while this one ran has returned without doing anything.
      */
     suspend fun refresh(phoneNames: Set<String>) {
-        if (!connected()) return
-        coroutineScope {
-            val job = launch(start = CoroutineStart.LAZY) { refreshOnce(phoneNames) }
-            val started = lock.withLock {
-                val free = !clearing && running?.isActive != true
-                if (free) {
-                    running = job
-                    job.start()
+        while (true) {
+            val serverUrl = server() ?: return
+            val started = coroutineScope {
+                val job = launch(start = CoroutineStart.LAZY) { refreshOnce(serverUrl, phoneNames) }
+                val free = lock.withLock {
+                    val free = !clearing && running?.isActive != true
+                    if (free) {
+                        running = job
+                        job.start()
+                    }
+                    free
                 }
+                if (free) job.join() else job.cancel()
                 free
             }
-            if (started) job.join() else job.cancel()
+            if (!started || server() == serverUrl) return
         }
     }
 
@@ -130,11 +139,11 @@ class TimelineRepository(
         }
     }
 
-    private suspend fun refreshOnce(phoneNames: Set<String>) {
+    private suspend fun refreshOnce(serverUrl: String, phoneNames: Set<String>) {
         load()
-        val before = lock.withLock { stored }
+        val before = lock.withLock { stored }?.takeIf { it.serverUrl == serverUrl }
         val after = try {
-            fetched(before, phoneNames)
+            fetched(serverUrl, before, phoneNames)
         } catch (e: IOException) {
             Log.i(TAG, "Refresh failed, keeping stored data: $e")
             return
@@ -142,6 +151,8 @@ class TimelineRepository(
         lock.withLock {
             // clear() cancels under the lock: once it has, nothing may be written.
             currentCoroutineContext().ensureActive()
+            // The client asks whichever server is connected, so answers since a switch came from another one.
+            if (server() != serverUrl) return
             // Unless all of it is on disk, the next refresh works from what the disk holds, so it
             // fetches again whatever could not be stored.
             if (withContext(Dispatchers.IO) { write(before, after) }) stored = after
@@ -150,7 +161,7 @@ class TimelineRepository(
     }
 
     /** The refreshed timeline; nothing is stored or shown until the whole of it is in hand. */
-    private suspend fun fetched(before: StoredTimeline?, phoneNames: Set<String>): StoredTimeline {
+    private suspend fun fetched(serverUrl: String, before: StoredTimeline?, phoneNames: Set<String>): StoredTimeline {
         val overview = client.timelineOverview(before?.overviewEtag)
         val counts = when (overview) {
             is Conditional.Fresh -> overview.value
@@ -188,6 +199,7 @@ class TimelineRepository(
             .map { changedById[it.details.id] ?: it }
 
         return StoredTimeline(
+            serverUrl = serverUrl,
             overviewEtag = if (overview is Conditional.Fresh) overview.etag else before?.overviewEtag,
             counts = counts,
             watermark = overview.serverDate - WATERMARK_OVERLAP,
@@ -206,16 +218,18 @@ class TimelineRepository(
         }
 
     /**
-     * Writes the months that changed, then the state that names them, then drops months gone from the
-     * server; true when all of it is stored. A month that cannot be written keeps the old state on disk,
-     * which still leads the next refresh to everything that changed since.
+     * Writes the months that changed, then the state that names them, then drops every other month
+     * file (gone from the server, or another server's); true when all of it is stored. A month that
+     * cannot be written keeps the old state on disk, which still leads the next refresh to everything
+     * that changed since.
      */
     private fun write(before: StoredTimeline?, after: StoredTimeline): Boolean {
         val monthsWritten = after.months.all { (month, data) ->
             data == before?.months?.get(month) || writeAtomically(monthFile(month), monthToJson(data).toString(), TAG)
         }
         if (!monthsWritten || !writeAtomically(stateFile(), stateToJson(after).toString(), TAG)) return false
-        before?.months?.keys.orEmpty().filter { it !in after.months }.forEach { monthFile(it).delete() }
+        val kept = after.months.keys.map { monthFile(it).name }.toSet()
+        storeDir.listFiles { file -> file.name.startsWith("month-") && file.name !in kept }?.forEach { it.delete() }
         return true
     }
 
@@ -244,6 +258,7 @@ private fun monthFromJson(json: JSONObject) = StoredMonth(
 
 /** Everything but the months, which live in a file each. */
 private fun stateToJson(state: StoredTimeline) = JSONObject()
+    .put("serverUrl", state.serverUrl)
     .put("overviewEtag", state.overviewEtag)
     .put("counts", JSONArray().apply { state.counts.forEach { put(JSONObject().put("month", it.month).put("count", it.count)) } })
     .put("watermark", state.watermark.toString())
@@ -253,6 +268,7 @@ private fun stateToJson(state: StoredTimeline) = JSONObject()
     .put("hits", JSONArray().apply { state.hits.forEach { put(hitToJson(it)) } })
 
 private fun stateFromJson(json: JSONObject) = StoredTimeline(
+    serverUrl = json.getString("serverUrl"),
     overviewEtag = json.optStringOrNull("overviewEtag"),
     counts = json.getJSONArray("counts").objects().map { MonthCount(it.getString("month"), it.getInt("count")) },
     watermark = Instant.parse(json.getString("watermark")),

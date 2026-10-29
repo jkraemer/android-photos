@@ -47,7 +47,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLog
 
 /**
  * MediaStore with a camera roll of [photos] photos a day apart, MediaStore ids 1 (newest) to [photos],
@@ -238,7 +237,10 @@ class MainActivityTest {
 
     private var libraryOverviews = 0
 
-    /** How often the fake server was asked for the Library's timeline overview so far. */
+    /**
+     * How often the fake server was asked for the Library's timeline overview so far. It drains
+     * MockWebServer's request queue, so it keeps the count and is the only reader of that queue.
+     */
     private fun libraryOverviewRequests(): Int {
         while (true) {
             val path = server!!.takeRequest(0, TimeUnit.MILLISECONDS)?.path ?: return libraryOverviews
@@ -246,17 +248,22 @@ class MainActivityTest {
         }
     }
 
-    /** Refreshes that have ended; the fake server sends no Date header, so each ends at the overview. */
-    private fun endedRefreshes() = ShadowLog.getLogsForTag("TimelineRepository").count { it.msg.startsWith("Refresh failed") }
-
     @Test fun `returning to the app refreshes the library`() {
         showOnePhotoLibrary(connected = true).use { scenario ->
-            compose.waitUntil(10_000) { libraryOverviewRequests() == 1 }
-            // A refresh still running when the app returns would make the next one wait for the return after.
-            compose.waitUntil(10_000) { endedRefreshes() == 1 }
+            // The server's photo shows once the first refresh is stored; one still running when the
+            // app returns would make the next wait for the return after.
+            awaitTag("cell-$LIBRARY_ASSET")
+            assertEquals(1, libraryOverviewRequests())
             scenario.moveToState(Lifecycle.State.CREATED)
             scenario.moveToState(Lifecycle.State.RESUMED)
             compose.waitUntil(10_000) { libraryOverviewRequests() == 2 }
+        }
+    }
+
+    @Test fun `the library shows the server's photos with the phone's`() {
+        showOnePhotoLibrary(connected = true).use {
+            awaitTag("cell-$LIBRARY_ASSET")
+            compose.onNodeWithTag("cell-1").assertExists()
         }
     }
 

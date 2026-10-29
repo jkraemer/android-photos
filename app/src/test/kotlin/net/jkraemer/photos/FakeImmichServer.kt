@@ -1,6 +1,9 @@
 package net.jkraemer.photos
 
 import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -13,17 +16,27 @@ import org.json.JSONObject
  * A started Immich 3.3.5 that answers the connection check, lists the albums
  * of `immich/albums.json` after [albumsDelayMs], and gives every album the
  * timeline [bucket] (by default `immich/bucket.json`) after [albumDelayMs], with the details of
- * `immich/search.json` on one page; everything else is 404.
+ * `immich/search.json` on one page. Its library timeline is [LIBRARY_ASSET] alone, with no stacks
+ * and no search hits; everything else is 404. Every answer carries a `Date`, as Immich's do.
  */
 fun fakeImmichServer(albumsDelayMs: Long = 0, albumDelayMs: Long = 0, bucket: String? = null): MockWebServer = MockWebServer().apply {
     fun fixture(name: String) = javaClass.getResource("/immich/$name")!!.readText()
     dispatcher = object : Dispatcher() {
-        override fun dispatch(request: RecordedRequest): MockResponse {
+        override fun dispatch(request: RecordedRequest): MockResponse = answer(request).setHeader("Date", DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.now(ZoneOffset.UTC)))
+
+        private fun answer(request: RecordedRequest): MockResponse {
             val path = request.path!!
+            val library = "visibility=timeline" in path
             return when {
                 path == "/api/server/version" -> MockResponse().setBody("""{"major":3,"minor":3,"patch":5,"prerelease":null}""")
                 path == "/api/albums" -> MockResponse().setBody(fixture("albums.json"))
                     .setHeadersDelay(albumsDelayMs, TimeUnit.MILLISECONDS)
+                path.startsWith("/api/timeline/buckets?") && library ->
+                    MockResponse().setBody("""[{"timeBucket":"2026-10-01","count":1}]""")
+                path.startsWith("/api/timeline/bucket?") && library -> MockResponse().setBody(libraryBucket)
+                path == "/api/stacks" -> MockResponse().setBody("[]")
+                path == "/api/search/metadata" && !JSONObject(request.body.readUtf8()).getJSONObject("filter").has("albumIds") ->
+                    MockResponse().setBody("""{"assets":{"items":[],"nextCursor":null}}""")
                 path.startsWith("/api/timeline/buckets?") -> MockResponse().setBody(fixture("buckets.json"))
                     .setHeadersDelay(albumDelayMs, TimeUnit.MILLISECONDS)
                 path.startsWith("/api/timeline/bucket?") -> MockResponse().setBody(bucket ?: fixture("bucket.json"))
@@ -35,6 +48,16 @@ fun fakeImmichServer(albumsDelayMs: Long = 0, albumDelayMs: Long = 0, bucket: St
     }
     start()
 }
+
+/** The one photo in the fake server's library timeline, newer than every fake camera roll photo. */
+const val LIBRARY_ASSET = "server-1"
+
+private val libraryBucket = JSONObject()
+    .put("id", JSONArray(listOf(LIBRARY_ASSET)))
+    .put("fileCreatedAt", JSONArray(listOf("2026-10-20T12:00:00")))
+    .put("isImage", JSONArray(listOf(true)))
+    .put("duration", JSONArray(listOf(JSONObject.NULL)))
+    .toString()
 
 /** A timeline bucket of [count] photos one day apart, ids `asset-1` (newest) to `asset-<count>`. */
 fun dailyBucket(count: Int): String {

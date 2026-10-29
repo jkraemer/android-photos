@@ -36,7 +36,8 @@ class TimelineRepositoryTest {
     private lateinit var storeDir: File
     private lateinit var client: ImmichClient
     private lateinit var repository: TimelineRepository
-    private var connected = true
+    /** The connection in use; a test may switch it to [otherServer] or drop it. */
+    private var connection: ImmichConnection? = null
 
     /** What the fake server holds; tests change it between refreshes. */
     private var overviewEtag = "\"o1\""
@@ -65,7 +66,7 @@ class TimelineRepositoryTest {
             }
         }
         server.start()
-        val connection = ImmichConnection(server.url("/").toString().trimEnd('/'), "test-key")
+        connection = ImmichConnection(server.url("/").toString().trimEnd('/'), "test-key")
         storeDir = File(tmp.root, "immich-timeline")
         client = ImmichClient(OkHttpClient(), { connection })
         repository = newRepository()
@@ -74,9 +75,36 @@ class TimelineRepositoryTest {
     @After fun stop() {
         releaseMonth.countDown()
         runCatching { server.shutdown() }
+        runCatching { otherServer.shutdown() }
     }
 
-    private fun newRepository() = TimelineRepository(client, storeDir, { connected })
+    private fun newRepository() = TimelineRepository(client, storeDir, { connection?.serverUrl })
+
+    /** Another Immich: one month with asset `other-1`, no stacks, no search hits. */
+    private val otherServer = MockWebServer().apply {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this@TimelineRepositoryTest) {
+                val path = request.path!!
+                when {
+                    path.startsWith("/api/timeline/buckets?") -> {
+                        otherRequests += "overview ${request.getHeader("If-None-Match") ?: "-"}"
+                        MockResponse().setHeader("Date", date).setHeader("ETag", "\"other\"")
+                            .setBody("""[{"timeBucket":"2026-08-01","count":1}]""")
+                    }
+                    path.startsWith("/api/timeline/bucket?") -> MockResponse().setHeader("Date", date).setBody(bucket(listOf("other-1")))
+                    path == "/api/stacks" -> MockResponse().setBody("[]")
+                    path == "/api/search/metadata" -> MockResponse().setBody("""{"assets":{"items":[],"nextCursor":null}}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+    }
+    private val otherRequests = mutableListOf<String>()
+
+    private fun switchToOtherServer() {
+        otherServer.start()
+        connection = ImmichConnection(otherServer.url("/").toString().trimEnd('/'), "test-key")
+    }
 
     private fun answer(request: RecordedRequest): MockResponse {
         val path = request.path!!
@@ -354,12 +382,45 @@ class TimelineRepositoryTest {
 
     @Test fun `without a connection refresh does nothing`() = runBlocking {
         twoMonths()
-        connected = false
+        connection = null
 
         repository.refresh(setOf("IMG_1.jpg"))
 
         assertEquals(emptyList<String>(), requests)
         assertNull(repository.timeline.value)
+    }
+
+    @Test fun `a refresh that started for another server stores nothing, and the new server is refreshed`() = runBlocking {
+        twoMonths()
+        holdMonths = true
+        val refreshing = launch(Dispatchers.IO) { repository.refresh(emptySet()) }
+        assertTrue(withContext(Dispatchers.IO) { monthEntered.await(10, TimeUnit.SECONDS) })
+        switchToOtherServer()
+        releaseMonth.countDown()
+        withTimeout(10_000) { refreshing.join() }
+
+        assertEquals(listOf("overview -"), otherRequests)
+        assertEquals(listOf("other-1"), assetIds())
+        assertEquals(setOf("state.json", "month-2026-08-01.json"), storedFiles().keys)
+        val reread = newRepository()
+        reread.load()
+        assertEquals(listOf("other-1"), reread.timeline.value!!.assets.map { it.id })
+    }
+
+    @Test fun `another server's stored timeline is neither shown nor refreshed from`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        switchToOtherServer()
+
+        val reread = newRepository()
+        reread.load()
+        assertNull(reread.timeline.value)
+
+        // The repository that stored it does not ask the new server for changes since the old one's state either.
+        repository.refresh(emptySet())
+        assertEquals(listOf("overview -"), otherRequests)
+        assertEquals(listOf("other-1"), assetIds())
+        assertEquals(setOf("state.json", "month-2026-08-01.json"), storedFiles().keys)
     }
 
     @Test fun `another refresh while one runs returns at once`() = runBlocking {

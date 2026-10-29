@@ -23,9 +23,10 @@ import okhttp3.OkHttpClient
 
 /**
  * Holds what must exist once per process: the Immich connection, the HTTP
- * client every server request shares, and the video cache, which Media3
- * allows only one instance of per directory. Activities come and go with
- * every rotation.
+ * client every server request shares, the video cache, which Media3
+ * allows only one instance of per directory, the Library's server timeline,
+ * whose refreshes and clear must not overlap, and the capture offsets read
+ * so far. Activities come and go with every rotation.
  */
 class PhotosApplication : Application() {
     val connectionStore by lazy { ConnectionStore(noBackupFilesDir) }
@@ -63,7 +64,7 @@ class PhotosApplication : Application() {
 
     /** The Library's server timeline, stored apart from the albums: clearing it empties its directory. */
     val timelineRepository: TimelineRepository by lazy {
-        TimelineRepository(immichClient, File(filesDir, "immich-timeline")) { connection.value != null }
+        TimelineRepository(immichClient, File(filesDir, "immich-timeline")) { connection.value?.serverUrl }
     }
 
     /** Capture offsets of phone-only photos; one per process, since it remembers every offset it has read. */

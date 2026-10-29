@@ -56,7 +56,7 @@ class AlbumsViewModelTest {
         timelineDir = File(tmp.root, "immich-timeline")
         val client = ImmichClient(OkHttpClient()) { connection.value }
         val repository = AlbumRepository(client, FakeLocalFiles(), storeDir)
-        val timeline = TimelineRepository(client, timelineDir) { connection.value != null }
+        val timeline = TimelineRepository(client, timelineDir) { connection.value?.serverUrl }
         viewModel = AlbumsViewModel(repository, timeline, store, connection)
     }
 

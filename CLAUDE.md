@@ -57,8 +57,8 @@ produces an unsigned APK.
   (phone file or server, per item), `PhoneOrServerInfoSource`,
   `PhoneOrServerTextRecognizer`,
   `AlbumsViewModel`, `SectionSwitch`, `AlbumsScreen`, `AlbumScreen`,
-  `ConnectionForm`; `PhotosApplication` owns the connection, the HTTP client
-  and the caches,
+  `ConnectionForm`; `PhotosApplication` owns the connection, the HTTP client,
+  the caches, the `TimelineRepository` and the `ExifCaptureOffsets`,
   `VideoPage`. `MainActivity` is the composition
   root; the detail view overlays the grid, and a hidden section (Library or
   Albums) stays composed but unmeasured, so each grid keeps its scroll state.
@@ -127,8 +127,12 @@ produces an unsigned APK.
   foreground** (`LifecycleStartEffect` in `LibraryScreen`), never blocking:
   the stored timeline shows first. A refresh is the overview with its ETag,
   one changed-since metadata search (watermark from the server's `Date`), and
-  only the months either marks. It lives in `filesDir/immich-timeline`, apart
-  from albums' `filesDir/immich`: clearing it deletes every file there.
+  only the months either marks. A rotation is an ON_START too; single-flight
+  in `PhotosViewModel` and `TimelineRepository` keeps it to one at a time.
+  Stored data names its server: another server's is never shown or refreshed
+  from, and a refresh whose server is switched meanwhile stores nothing. It
+  lives in `filesDir/immich-timeline`, apart from albums' `filesDir/immich`:
+  clearing it deletes every file there.
 - **The detail view follows its item by id.** Other apps (Immich freeing
   space) remove items while it is open; it then lands on the older neighbour.
 

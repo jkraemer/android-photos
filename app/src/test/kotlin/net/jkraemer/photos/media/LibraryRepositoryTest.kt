@@ -70,7 +70,7 @@ class LibraryRepositoryTest {
         }
         server.start()
         val connection = ImmichConnection(server.url("/").toString().trimEnd('/'), "test-key")
-        timelines = TimelineRepository(ImmichClient(OkHttpClient(), { connection }), File(tmp.root, "timeline"), { true })
+        timelines = TimelineRepository(ImmichClient(OkHttpClient(), { connection }), File(tmp.root, "timeline"), { connection.serverUrl })
     }
 
     @After fun stop() {
