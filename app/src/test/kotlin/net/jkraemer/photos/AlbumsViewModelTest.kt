@@ -18,6 +18,7 @@ import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.FakeLocalFiles
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
+import net.jkraemer.photos.immich.TimelineRepository
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -43,6 +44,7 @@ class AlbumsViewModelTest {
     private val connection = MutableStateFlow<ImmichConnection?>(null)
     private lateinit var store: ConnectionStore
     private lateinit var storeDir: File
+    private lateinit var timelineDir: File
     private lateinit var viewModel: AlbumsViewModel
 
     private val otherServers = mutableListOf<MockWebServer>()
@@ -51,8 +53,11 @@ class AlbumsViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         store = ConnectionStore(tmp.newFolder("no-backup"))
         storeDir = File(tmp.root, "immich")
-        val repository = AlbumRepository(ImmichClient(OkHttpClient()) { connection.value }, FakeLocalFiles(), storeDir)
-        viewModel = AlbumsViewModel(repository, store, connection)
+        timelineDir = File(tmp.root, "immich-timeline")
+        val client = ImmichClient(OkHttpClient()) { connection.value }
+        val repository = AlbumRepository(client, FakeLocalFiles(), storeDir)
+        val timeline = TimelineRepository(client, timelineDir) { connection.value != null }
+        viewModel = AlbumsViewModel(repository, timeline, store, connection)
     }
 
     @After fun tearDown() {
@@ -62,6 +67,14 @@ class AlbumsViewModelTest {
     }
 
     private val albumsFile get() = File(storeDir, "albums.json")
+
+    /** Stands for the stored server timeline: clearing it deletes every file in its directory. */
+    private val timelineFile get() = File(timelineDir, "state.json")
+
+    private fun storeTimeline() {
+        timelineDir.mkdirs()
+        timelineFile.writeText("{}")
+    }
 
     private fun awaitConnection(c: ImmichConnection?) = runBlocking { withTimeout(10_000) { viewModel.connection.first { it == c } } }
 
@@ -131,14 +144,35 @@ class AlbumsViewModelTest {
         assertEquals(moved, store.load())
     }
 
-    @Test fun `a new key for the same server keeps its stored albums`() {
+    @Test fun `a new key for the same server keeps its stored albums and timeline`() {
         viewModel.save(working)
         albumNames()
         awaitStoredAlbums()
+        storeTimeline()
         viewModel.save(working.copy(apiKey = "new-key"))
         awaitConnection(working.copy(apiKey = "new-key"))
         assertTrue(albumsFile.exists())
+        assertTrue(timelineFile.exists())
         assertEquals(listOf("Trip 2026", "Building Site", "Empty Album"), albumNames())
+    }
+
+    @Test fun `disconnect clears the stored timeline`() {
+        storeTimeline()
+        viewModel.save(working)
+        awaitConnection(working)
+        viewModel.disconnect()
+        runBlocking { withTimeout(10_000) { while (timelineFile.exists()) delay(10) } }
+    }
+
+    @Test fun `saving another server clears the stored timeline`() {
+        storeTimeline()
+        viewModel.save(working)
+        awaitConnection(working)
+        val other = fakeImmichServer().also { otherServers += it }
+        val moved = ImmichConnection(other.serverUrl(), "test-key")
+        viewModel.save(moved)
+        awaitConnection(moved)
+        assertFalse(timelineFile.exists())
     }
 
     @Test fun `opens and closes an album`() {

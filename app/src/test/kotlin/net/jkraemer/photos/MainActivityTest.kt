@@ -25,12 +25,14 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichConnection
-import net.jkraemer.photos.media.MediaStoreRepository
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -45,16 +47,31 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
-/** MediaStore with a camera roll of [photos] photos a day apart, MediaStore ids 1 (newest) to [photos]. */
+/**
+ * MediaStore with a camera roll of [photos] photos a day apart, MediaStore ids 1 (newest) to [photos],
+ * named `PXL_<id>.jpg`; every query gets them all, in the columns it asks for.
+ */
 abstract class CameraRollProvider(private val photos: Int) : ContentProvider() {
     override fun onCreate() = true
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor =
-        MatrixCursor(MediaStoreRepository.PROJECTION).apply {
+        MatrixCursor(projection!!).apply {
             for (id in 1L..photos) {
                 val takenMs = 1_792_000_000_000L - (id - 1) * 86_400_000L
-                addRow(arrayOf<Any?>(id, FileColumns.MEDIA_TYPE_IMAGE, "image/jpeg", takenMs, takenMs / 1000, null))
+                val row = mapOf(
+                    FileColumns._ID to id,
+                    FileColumns.MEDIA_TYPE to FileColumns.MEDIA_TYPE_IMAGE,
+                    FileColumns.MIME_TYPE to "image/jpeg",
+                    FileColumns.DATE_TAKEN to takenMs,
+                    FileColumns.DATE_MODIFIED to takenMs / 1000,
+                    FileColumns.DURATION to null,
+                    FileColumns.DISPLAY_NAME to "PXL_$id.jpg",
+                    FileColumns.SIZE to 1_000_000L,
+                    FileColumns.RELATIVE_PATH to "DCIM/Camera/",
+                )
+                addRow(projection.map(row::getValue))
             }
         }
 
@@ -65,6 +82,18 @@ abstract class CameraRollProvider(private val photos: Int) : ContentProvider() {
 }
 
 class OnePhotoMediaProvider : CameraRollProvider(1)
+
+/** One photo; the query for all of the phone's files, the Library refresh's first step, waits for [refreshQuery]. */
+class RefreshHeldMediaProvider : CameraRollProvider(1) {
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
+        if (FileColumns.DISPLAY_NAME in projection.orEmpty()) refreshQuery.await()
+        return super.query(uri, projection, selection, args, order)
+    }
+
+    companion object {
+        var refreshQuery = CountDownLatch(1)
+    }
+}
 
 /** Enough photos to scroll through several screens at every zoom level. */
 class ManyPhotosMediaProvider : CameraRollProvider(300)
@@ -192,7 +221,55 @@ class MainActivityTest {
     }
 
     @Test fun `the library shows without building the HTTP client while connected`() {
-        showOnePhotoLibrary(connected = true).use { assertFalse(app.httpBuilt) }
+        // The refresh builds it off the main thread; held before it does, the Library alone is left to build it.
+        RefreshHeldMediaProvider.refreshQuery = CountDownLatch(1)
+        useFakeImages()
+        Robolectric.setupContentProvider(RefreshHeldMediaProvider::class.java, MediaStore.AUTHORITY)
+        try {
+            launch(connected = true).use {
+                awaitTag("cell-1")
+                compose.waitForIdle()
+                assertFalse(app.httpBuilt)
+            }
+        } finally {
+            RefreshHeldMediaProvider.refreshQuery.countDown()
+        }
+    }
+
+    private var libraryOverviews = 0
+
+    /** How often the fake server was asked for the Library's timeline overview so far. */
+    private fun libraryOverviewRequests(): Int {
+        while (true) {
+            val path = server!!.takeRequest(0, TimeUnit.MILLISECONDS)?.path ?: return libraryOverviews
+            if (path.startsWith("/api/timeline/buckets?") && "visibility=timeline" in path) libraryOverviews++
+        }
+    }
+
+    /** Refreshes that have ended; the fake server sends no Date header, so each ends at the overview. */
+    private fun endedRefreshes() = ShadowLog.getLogsForTag("TimelineRepository").count { it.msg.startsWith("Refresh failed") }
+
+    @Test fun `returning to the app refreshes the library`() {
+        showOnePhotoLibrary(connected = true).use { scenario ->
+            compose.waitUntil(10_000) { libraryOverviewRequests() == 1 }
+            // A refresh still running when the app returns would make the next one wait for the return after.
+            compose.waitUntil(10_000) { endedRefreshes() == 1 }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(10_000) { libraryOverviewRequests() == 2 }
+        }
+    }
+
+    @Test fun `a connection made in the form refreshes the library`() {
+        launch(connected = false).use {
+            compose.onNodeWithTag("section-albums").performClick()
+            compose.onNodeWithText("Server URL").performTextInput(server!!.serverUrl())
+            compose.onNodeWithText("API key").performTextInput("test-key")
+            compose.onNodeWithText("Connect").performClick()
+            // The album list shows once the screen has the connection, and with it the Library.
+            awaitText("Trip 2026")
+            compose.waitUntil(10_000) { libraryOverviewRequests() == 1 }
+        }
     }
 
     @Test fun `the library keeps its scroll position while albums show`() {

@@ -55,18 +55,18 @@ class MlKitTextRecognizer(private val resolver: ContentResolver) : TextRecognize
 }
 
 /**
- * Reads text in an album: a photo on the phone like the Library does, a
- * server-only photo from the preview the detail view shows, which Coil has
- * cached by then. [readText] is ML Kit outside of tests.
+ * Reads text in the Library and in albums: a photo on the phone through
+ * [phone], a server-only photo from the preview the detail view shows, which
+ * Coil has cached by then. [readText] is ML Kit outside of tests.
  */
-class AlbumTextRecognizer(
-    private val library: TextRecognizer,
+class PhoneOrServerTextRecognizer(
+    private val phone: TextRecognizer,
     private val context: Context,
     private val sources: MediaSources,
     private val readText: suspend (Bitmap) -> String = ::mlKitText,
 ) : TextRecognizer {
     override suspend fun recognise(item: MediaItem): String {
-        if (localUriOf(item) != null) return library.recognise(item)
+        if (localUriOf(item) != null) return phone.recognise(item)
         val request = ImageRequest.Builder(context)
             .data(sources.photo(item, fullSize = false))
             .allowHardware(false)

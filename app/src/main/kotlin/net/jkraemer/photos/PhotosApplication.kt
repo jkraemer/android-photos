@@ -14,7 +14,9 @@ import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
 import net.jkraemer.photos.immich.MediaStoreLocalFiles
+import net.jkraemer.photos.immich.TimelineRepository
 import net.jkraemer.photos.media.ApiKeyInterceptor
+import net.jkraemer.photos.media.ExifCaptureOffsets
 import net.jkraemer.photos.media.MediaSources
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -58,6 +60,14 @@ class PhotosApplication : Application() {
     val albumRepository: AlbumRepository by lazy {
         AlbumRepository(immichClient, MediaStoreLocalFiles(contentResolver), File(filesDir, "immich"))
     }
+
+    /** The Library's server timeline, stored apart from the albums: clearing it empties its directory. */
+    val timelineRepository: TimelineRepository by lazy {
+        TimelineRepository(immichClient, File(filesDir, "immich-timeline")) { connection.value != null }
+    }
+
+    /** Capture offsets of phone-only photos; one per process, since it remembers every offset it has read. */
+    val captureOffsets by lazy { ExifCaptureOffsets(contentResolver) }
 
     /** Where items load from while [current] is the connection: without one, server-only items load nothing. */
     fun mediaSources(current: ImmichConnection?) = MediaSources(

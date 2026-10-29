@@ -39,8 +39,11 @@ produces an unsigned APK.
   `InfoFormat`, `placeName`, `geoUri`, `panelOpenAfterDrag`);
   `Immich.kt` holds the albums' model and rules (`ServerVersion`,
   `ImmichAlbum`, `ImmichAsset`, `ImmichAssetDetails`, `matchLocalTwin`,
-  `albumItems`, `albumsInDisplayOrder`, `nextCover`); `MediaId` is `Local`
-  (MediaStore id) or `Remote` (Immich asset id).
+  `albumItems`, `albumsInDisplayOrder`, `nextCover`);
+  `LibraryTimeline.kt` merges the Library (`ServerTimeline`, `libraryItems`:
+  twins once, DNGs and hidden stack members out; `monthsToReload`);
+  `MediaId` is `Local` (MediaStore id) or `Remote` (Immich asset id);
+  `Presence` says whether an item is on the phone, the server or both.
 - **`app`** touches the system: `MediaStoreRepository` (query + observer
   flow), `MediaThumbnailFetcher` (Coil, via `ContentResolver.loadThumbnail`),
   `MediaActions` (share, trash request, map intent), `MediaStoreMetadataSource`
@@ -48,8 +51,11 @@ produces an unsigned APK.
   `MlKitTextRecognizer`,
   `PermissionGate`, `GridScreen`, `DetailScreen`, `FilmStrip`, `InfoPanel`,
   `ImmichClient` (server API), `ConnectionStore`, `ApiKeyInterceptor`,
-  `AlbumRepository` (stored albums), `MediaStoreLocalFiles`, `MediaSources`
-  (phone file or server, per item), `AlbumInfoSource`, `AlbumTextRecognizer`,
+  `AlbumRepository` (stored albums), `TimelineRepository` (stored server
+  timeline), `StoredJson` (their files), `LibraryRepository` (camera roll +
+  server timeline), `ExifCaptureOffsets`, `MediaStoreLocalFiles`, `MediaSources`
+  (phone file or server, per item), `PhoneOrServerInfoSource`,
+  `PhoneOrServerTextRecognizer`,
   `AlbumsViewModel`, `SectionSwitch`, `AlbumsScreen`, `AlbumScreen`,
   `ConnectionForm`; `PhotosApplication` owns the connection, the HTTP client
   and the caches,
@@ -114,6 +120,15 @@ produces an unsigned APK.
     'cct' is not registered", no DataTransport job in `dumpsys jobscheduler`,
     and no `common.telemetry.service.START` bind in logcat after the run.
 - **The APK is `arm64-v8a` only**, for the size of ML Kit's native library.
+- **No phone file outside `DCIM/Camera/` is ever changed or deleted** (Jens's
+  rule, for later features too). Copies elsewhere (Syncthing) are there on
+  purpose; they are only read, to spare downloads.
+- **The Library's server timeline refreshes on every return to the
+  foreground** (`LifecycleStartEffect` in `LibraryScreen`), never blocking:
+  the stored timeline shows first. A refresh is the overview with its ETag,
+  one changed-since metadata search (watermark from the server's `Date`), and
+  only the months either marks. It lives in `filesDir/immich-timeline`, apart
+  from albums' `filesDir/immich`: clearing it deletes every file there.
 - **The detail view follows its item by id.** Other apps (Immich freeing
   space) remove items while it is open; it then lands on the older neighbour.
 

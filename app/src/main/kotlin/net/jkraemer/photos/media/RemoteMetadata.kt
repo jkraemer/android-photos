@@ -28,17 +28,17 @@ fun remoteMetadata(details: ImmichAssetDetails, durationMs: Long): MediaMetadata
 )
 
 /**
- * The info panel's source in an album: an item on the phone reads its file
- * like the Library does, a server-only item reads what Immich knows of it.
- * The server sends the location whatever the phone's media location
+ * The info panel's source in the Library and in albums: an item on the phone
+ * reads its file through [phone], a server-only item reads what Immich knows
+ * of it. The server sends the location whatever the phone's media location
  * permission, which only governs MediaStore.
  */
-class AlbumInfoSource(
-    private val library: InfoSource,
+class PhoneOrServerInfoSource(
+    private val phone: InfoSource,
     private val details: suspend (assetId: String) -> ImmichAssetDetails,
 ) : InfoSource {
     override suspend fun metadata(item: MediaItem, withLocation: Boolean): MediaMetadata {
-        if (localUriOf(item) != null) return library.metadata(item, withLocation)
+        if (localUriOf(item) != null) return phone.metadata(item, withLocation)
         // Offline with no stored details, or with an answer it cannot read,
         // the panel shows what the item itself knows rather than failing.
         return try {
@@ -50,5 +50,5 @@ class AlbumInfoSource(
 
     private fun itemOnly(item: MediaItem) = MediaMetadata(displayName = "", mimeType = item.mimeType)
 
-    override suspend fun placeName(point: GeoPoint): String? = library.placeName(point)
+    override suspend fun placeName(point: GeoPoint): String? = phone.placeName(point)
 }
