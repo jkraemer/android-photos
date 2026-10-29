@@ -63,7 +63,14 @@ private fun SectionButton(icon: ImageVector, label: String, selected: Boolean, t
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-        Text(label, color = tint, fontSize = 10.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        // Its own line height: the theme's body line (24sp) would leave a gap under the small label.
+        Text(
+            label,
+            color = tint,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
     }
 }
 

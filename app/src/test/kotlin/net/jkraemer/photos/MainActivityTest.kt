@@ -288,4 +288,19 @@ class MainActivityTest {
             compose.onNodeWithTag("section-albums").assertIsSelected()
         }
     }
+
+    @Test fun `Albums tapped in an open album leads back to the list`() {
+        useFakeImages()
+        launch(connected = true).use {
+            compose.onNodeWithTag("section-albums").performClick()
+            awaitText("Trip 2026")
+            compose.onNodeWithText("Trip 2026").performClick()
+            awaitText("14 items")
+
+            compose.onNodeWithTag("section-albums").performClick()
+            compose.onNodeWithText("14 items").assertDoesNotExist()
+            compose.onNodeWithText("Building Site").assertIsDisplayed()
+            compose.onNodeWithTag("section-albums").assertIsSelected()
+        }
+    }
 }

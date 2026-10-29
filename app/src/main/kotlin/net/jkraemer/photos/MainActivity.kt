@@ -228,7 +228,14 @@ class MainActivity : ComponentActivity() {
             if (!showsForm && !photoOpen) {
                 SectionSwitch(
                     section,
-                    onSelect = { selected -> if (selected == Section.LIBRARY) showLibrary() else section = selected },
+                    onSelect = { selected ->
+                        when {
+                            selected == Section.LIBRARY -> showLibrary()
+                            // Albums again, from inside an album, leads back to the list.
+                            section == Section.ALBUMS -> albums.closeAlbum()
+                            else -> section = selected
+                        }
+                    },
                     Modifier.align(Alignment.BottomStart),
                 )
             }
