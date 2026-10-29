@@ -16,10 +16,16 @@ import org.json.JSONObject
  * A started Immich 3.3.5 that answers the connection check, lists the albums
  * of `immich/albums.json` after [albumsDelayMs], and gives every album the
  * timeline [bucket] (by default `immich/bucket.json`) after [albumDelayMs], with the details of
- * `immich/search.json` on one page. Its library timeline is [LIBRARY_ASSET] alone, with no stacks
- * and no search hits; everything else is 404. Every answer carries a `Date`, as Immich's do.
+ * `immich/search.json` on one page. Its library timeline is [LIBRARY_ASSET] alone, with no stacks;
+ * a search by file names finds [namedHits] (search items as JSON), every other library search
+ * nothing. Everything else is 404. Every answer carries a `Date`, as Immich's do.
  */
-fun fakeImmichServer(albumsDelayMs: Long = 0, albumDelayMs: Long = 0, bucket: String? = null): MockWebServer = MockWebServer().apply {
+fun fakeImmichServer(
+    albumsDelayMs: Long = 0,
+    albumDelayMs: Long = 0,
+    bucket: String? = null,
+    namedHits: List<String> = emptyList(),
+): MockWebServer = MockWebServer().apply {
     fun fixture(name: String) = javaClass.getResource("/immich/$name")!!.readText()
     dispatcher = object : Dispatcher() {
         override fun dispatch(request: RecordedRequest): MockResponse = answer(request).setHeader("Date", DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.now(ZoneOffset.UTC)))
@@ -27,6 +33,7 @@ fun fakeImmichServer(albumsDelayMs: Long = 0, albumDelayMs: Long = 0, bucket: St
         private fun answer(request: RecordedRequest): MockResponse {
             val path = request.path!!
             val library = "visibility=timeline" in path
+            val filter = if (path == "/api/search/metadata") JSONObject(request.body.readUtf8()).getJSONObject("filter") else null
             return when {
                 path == "/api/server/version" -> MockResponse().setBody("""{"major":3,"minor":3,"patch":5,"prerelease":null}""")
                 path == "/api/albums" -> MockResponse().setBody(fixture("albums.json"))
@@ -35,8 +42,10 @@ fun fakeImmichServer(albumsDelayMs: Long = 0, albumDelayMs: Long = 0, bucket: St
                     MockResponse().setBody("""[{"timeBucket":"2026-10-01","count":1}]""")
                 path.startsWith("/api/timeline/bucket?") && library -> MockResponse().setBody(libraryBucket)
                 path == "/api/stacks" -> MockResponse().setBody("[]")
-                path == "/api/search/metadata" && !JSONObject(request.body.readUtf8()).getJSONObject("filter").has("albumIds") ->
-                    MockResponse().setBody("""{"assets":{"items":[],"nextCursor":null}}""")
+                path == "/api/search/metadata" && filter?.has("albumIds") == false -> {
+                    val items = if (filter.optJSONObject("originalFileName")?.has("in") == true) namedHits else emptyList()
+                    MockResponse().setBody("""{"assets":{"items":[${items.joinToString(",")}],"nextCursor":null}}""")
+                }
                 path.startsWith("/api/timeline/buckets?") -> MockResponse().setBody(fixture("buckets.json"))
                     .setHeadersDelay(albumDelayMs, TimeUnit.MILLISECONDS)
                 path.startsWith("/api/timeline/bucket?") -> MockResponse().setBody(bucket ?: fixture("bucket.json"))

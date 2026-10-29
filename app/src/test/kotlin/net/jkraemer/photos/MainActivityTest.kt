@@ -82,6 +82,8 @@ abstract class CameraRollProvider(private val photos: Int) : ContentProvider() {
 
 class OnePhotoMediaProvider : CameraRollProvider(1)
 
+class TwoPhotosMediaProvider : CameraRollProvider(2)
+
 /** One photo; the query for all of the phone's files, the Library refresh's first step, waits for [refreshQuery]. */
 class RefreshHeldMediaProvider : CameraRollProvider(1) {
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
@@ -264,6 +266,27 @@ class MainActivityTest {
         showOnePhotoLibrary(connected = true).use {
             awaitTag("cell-$LIBRARY_ASSET")
             compose.onNodeWithTag("cell-1").assertExists()
+        }
+    }
+
+    @Test fun `a photo backed up on the server cannot be deleted, a phone-only one can`() {
+        useFakeImages()
+        Robolectric.setupContentProvider(TwoPhotosMediaProvider::class.java, MediaStore.AUTHORITY)
+        // PXL_1.jpg as the camera roll has it: same name, size and capture time.
+        val twin = """
+            {"id":"twin-1","originalFileName":"PXL_1.jpg","originalMimeType":"image/jpeg","fileCreatedAt":"2026-10-14T17:46:40Z",
+             "localDateTime":"2026-10-14T19:46:40Z","updatedAt":"2026-10-14T18:00:00Z","isTrashed":false,
+             "exifInfo":{"fileSizeInByte":1000000}}"""
+        launch(connected = true, fakeImmichServer(namedHits = listOf(twin))).use { scenario ->
+            awaitTag("cell-$LIBRARY_ASSET")
+
+            compose.onNodeWithTag("cell-1").performClick()
+            compose.onNodeWithContentDescription("Share").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Delete").assertDoesNotExist()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+            compose.onNodeWithTag("cell-2").performClick()
+            compose.onNodeWithContentDescription("Delete").assertIsDisplayed()
         }
     }
 
