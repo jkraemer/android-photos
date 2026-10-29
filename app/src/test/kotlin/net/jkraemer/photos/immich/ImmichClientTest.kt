@@ -241,6 +241,16 @@ class ImmichClientTest {
         }
     }
 
+    @Test fun conditionalAnswerWithoutDateIsAnError() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(304))
+        try {
+            client.timelineOverview("\"e1\"")
+            fail("expected ImmichException")
+        } catch (e: ImmichException) {
+            assertTrue(e.message!!.contains("no Date header"))
+        }
+    }
+
     @Test fun changedSinceIncludesTrashedHits() = runBlocking {
         respond(searchPage(listOf(searchItem("a", "IMG_1.JPG", trashed = true))))
         val hits = client.changedSince(Instant.parse("2026-10-22T00:00:00Z"))
