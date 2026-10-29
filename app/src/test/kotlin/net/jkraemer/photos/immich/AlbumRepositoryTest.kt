@@ -15,9 +15,9 @@ import kotlinx.coroutines.withTimeout
 import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.LocalFile
 import net.jkraemer.photos.core.MediaId
-import net.jkraemer.photos.core.Presence
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.Presence
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse

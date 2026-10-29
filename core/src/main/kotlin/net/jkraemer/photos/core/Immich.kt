@@ -68,13 +68,18 @@ fun albumsInDisplayOrder(albums: List<ImmichAlbum>): List<ImmichAlbum> =
         compareByDescending<ImmichAlbum, Instant?>(nullsFirst()) { it.newestAt }.thenBy { it.name },
     )
 
-/** The local file that is [details]: same name, same size, capture times within 1 s. */
-fun matchLocalTwin(details: ImmichAssetDetails, candidates: List<LocalFile>): LocalFile? =
-    candidates.firstOrNull {
+/**
+ * The local file that is [details]: same name, same size, capture times within 1 s.
+ * A camera-roll match wins over a copy in another folder, so a synced copy cannot hide the original.
+ */
+fun matchLocalTwin(details: ImmichAssetDetails, candidates: List<LocalFile>): LocalFile? {
+    val matches = candidates.filter {
         it.displayName == details.originalFileName &&
             it.sizeBytes == details.sizeBytes &&
             Duration.between(it.takenAt, details.takenAt).abs().toMillis() <= TWIN_TIME_TOLERANCE_MS
     }
+    return matches.firstOrNull { it.inCameraRoll } ?: matches.firstOrNull()
+}
 
 /**
  * The album as MediaItems in timeline order, Remote ids, twins filled in from [twins] (asset id → phone file).

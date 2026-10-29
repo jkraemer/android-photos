@@ -60,6 +60,12 @@ class ImmichTest {
     @Test fun twinRejectsTimeOffBy2s() =
         assertNull(matchLocalTwin(details, listOf(file.copy(takenAt = takenAt.plusSeconds(2)))))
 
+    @Test fun `a camera-roll file wins over a copy elsewhere, in either order`() {
+        val copy = file.copy(mediaStoreId = 9, inCameraRoll = false)
+        assertEquals(file, matchLocalTwin(details, listOf(copy, file)))
+        assertEquals(file, matchLocalTwin(details, listOf(file, copy)))
+    }
+
     @Test fun albumItemsAreRemoteWithTwins() {
         val assets = listOf(
             ImmichAsset("late", Instant.parse("2026-05-29T10:00:00Z"), isImage = false, durationMs = 4000),
