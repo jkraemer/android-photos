@@ -311,6 +311,47 @@ class TimelineRepositoryTest {
         assertNull(repository.timeline.value)
     }
 
+    @Test fun `a refresh asked for while clear runs is refused and writes nothing`() = runBlocking {
+        twoMonths()
+        holdMonths = true
+        val refreshing = launch(Dispatchers.IO) { repository.refresh(emptySet()) }
+        assertTrue(withContext(Dispatchers.IO) { monthEntered.await(10, TimeUnit.SECONDS) })
+        val clearing = launch(Dispatchers.IO) { repository.clear() }
+        delay(300)
+
+        withTimeout(5_000) { repository.refresh(emptySet()) }
+
+        releaseMonth.countDown()
+        withTimeout(10_000) {
+            clearing.join()
+            refreshing.join()
+        }
+        assertEquals(1, requests.count { it == "overview" })
+        assertEquals(emptyMap<String, ByteArray>(), storedFiles())
+        assertNull(repository.timeline.value)
+    }
+
+    @Test fun `a month that could not be stored is fetched again by the next refresh`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        overviewEtag = "\"o2\""
+        serve("2026-10-01", "\"m10b\"", "a", "b", "d")
+        storeDir.setWritable(false)
+        try {
+            repository.refresh(emptySet())
+            // Shown even though it could not be stored.
+            assertEquals(listOf("a", "b", "d", "c", "raw"), assetIds())
+        } finally {
+            storeDir.setWritable(true)
+        }
+
+        repository.refresh(emptySet())
+
+        val reread = newRepository()
+        reread.load()
+        assertEquals(listOf("a", "b", "d", "c", "raw"), reread.timeline.value!!.assets.map { it.id })
+    }
+
     @Test fun `without a connection refresh does nothing`() = runBlocking {
         twoMonths()
         connected = false

@@ -142,8 +142,9 @@ class TimelineRepository(
         lock.withLock {
             // clear() cancels under the lock: once it has, nothing may be written.
             currentCoroutineContext().ensureActive()
-            withContext(Dispatchers.IO) { write(before, after) }
-            stored = after
+            // Unless all of it is on disk, the next refresh works from what the disk holds, so it
+            // fetches again whatever could not be stored.
+            if (withContext(Dispatchers.IO) { write(before, after) }) stored = after
             _timeline.value = after.toServerTimeline()
         }
     }
@@ -174,7 +175,7 @@ class TimelineRepository(
 
         val months = counts.associate { (month, _) ->
             val storedMonth = before?.months?.get(month)
-            month to if (month in toReload) reloaded(month, storedMonth) else storedMonth!!
+            month to if (month in toReload) reloaded(month, storedMonth) else storedMonth ?: throw ImmichException("Month $month unchanged, but none stored")
         }
         val stackMembers = client.stacks()
 
@@ -206,15 +207,16 @@ class TimelineRepository(
 
     /**
      * Writes the months that changed, then the state that names them, then drops months gone from the
-     * server. A month that cannot be written keeps the old state on disk, which still leads the next
-     * start to everything that changed since.
+     * server; true when all of it is stored. A month that cannot be written keeps the old state on disk,
+     * which still leads the next refresh to everything that changed since.
      */
-    private fun write(before: StoredTimeline?, after: StoredTimeline) {
+    private fun write(before: StoredTimeline?, after: StoredTimeline): Boolean {
         val monthsWritten = after.months.all { (month, data) ->
             data == before?.months?.get(month) || writeAtomically(monthFile(month), monthToJson(data).toString(), TAG)
         }
-        if (!monthsWritten || !writeAtomically(stateFile(), stateToJson(after).toString(), TAG)) return
+        if (!monthsWritten || !writeAtomically(stateFile(), stateToJson(after).toString(), TAG)) return false
         before?.months?.keys.orEmpty().filter { it !in after.months }.forEach { monthFile(it).delete() }
+        return true
     }
 
     private fun stateFile() = File(storeDir, "state.json")
