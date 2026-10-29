@@ -1,0 +1,386 @@
+package net.jkraemer.photos.immich
+
+import java.io.File
+import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class TimelineRepositoryTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val server = MockWebServer()
+    private lateinit var storeDir: File
+    private lateinit var client: ImmichClient
+    private lateinit var repository: TimelineRepository
+    private var connected = true
+
+    /** What the fake server holds; tests change it between refreshes. */
+    private var overviewEtag = "\"o1\""
+    private val months = linkedMapOf<String, List<String>>()
+    private val monthEtags = mutableMapOf<String, String>()
+    private var changed = listOf<String>()
+    private val named = mutableListOf<String>()
+    private var dngs = listOf<String>()
+    private var stacks = "[]"
+    private var failingMonth: String? = null
+    private var holdMonths = false
+    private val monthEntered = CountDownLatch(1)
+    private val releaseMonth = CountDownLatch(1)
+
+    /** Requests in order: the overview, months, stacks, and searches by the filter they use. */
+    private val requests = mutableListOf<String>()
+    private val changedSinceAfter = mutableListOf<String>()
+    private val namesAsked = mutableListOf<List<String>>()
+
+    private val date = "Thu, 29 Oct 2026 10:00:00 GMT"
+
+    @Before fun start() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this@TimelineRepositoryTest) {
+                answer(request)
+            }
+        }
+        server.start()
+        val connection = ImmichConnection(server.url("/").toString().trimEnd('/'), "test-key")
+        storeDir = File(tmp.root, "immich-timeline")
+        client = ImmichClient(OkHttpClient(), { connection })
+        repository = newRepository()
+    }
+
+    @After fun stop() {
+        releaseMonth.countDown()
+        runCatching { server.shutdown() }
+    }
+
+    private fun newRepository() = TimelineRepository(client, storeDir, { connected })
+
+    private fun answer(request: RecordedRequest): MockResponse {
+        val path = request.path!!
+        val ifNoneMatch = request.getHeader("If-None-Match")
+        return when {
+            path.startsWith("/api/timeline/buckets?") -> {
+                requests += "overview"
+                if (ifNoneMatch == overviewEtag) {
+                    MockResponse().setResponseCode(304).setHeader("Date", date)
+                } else {
+                    val counts = JSONArray().apply {
+                        months.forEach { (month, ids) -> put(JSONObject().put("timeBucket", month).put("count", ids.size)) }
+                    }
+                    MockResponse().setHeader("Date", date).setHeader("ETag", overviewEtag).setBody(counts.toString())
+                }
+            }
+            path.startsWith("/api/timeline/bucket?") -> {
+                val month = path.substringAfter("timeBucket=").substringBefore('&')
+                requests += "month $month ${ifNoneMatch ?: "-"}"
+                if (holdMonths) {
+                    monthEntered.countDown()
+                    releaseMonth.await(10, TimeUnit.SECONDS)
+                }
+                when {
+                    month == failingMonth -> MockResponse().setResponseCode(500)
+                    ifNoneMatch != null && ifNoneMatch == monthEtags[month] ->
+                        MockResponse().setResponseCode(304).setHeader("Date", date)
+                    else -> MockResponse().setHeader("Date", date).setHeader("ETag", monthEtags.getValue(month))
+                        .setBody(bucket(months.getValue(month)))
+                }
+            }
+            path == "/api/stacks" -> {
+                requests += "stacks"
+                MockResponse().setBody(stacks)
+            }
+            path == "/api/search/metadata" -> {
+                val filter = JSONObject(request.body.readUtf8()).getJSONObject("filter")
+                val items = when {
+                    filter.has("updatedAt") -> {
+                        requests += "changed"
+                        changedSinceAfter += filter.getJSONObject("updatedAt").getString("gt")
+                        changed
+                    }
+                    filter.getJSONObject("originalFileName").has("in") -> {
+                        requests += "named"
+                        val names = filter.getJSONObject("originalFileName").getJSONArray("in")
+                        val asked = (0 until names.length()).map { names.getString(it) }
+                        namesAsked += asked
+                        named.filter { item -> asked.any { item.contains("\"originalFileName\":\"$it\"") } }
+                    }
+                    else -> {
+                        requests += "dngs"
+                        dngs
+                    }
+                }
+                MockResponse().setBody("""{"assets":{"items":[${items.joinToString(",")}],"nextCursor":null}}""")
+            }
+            else -> MockResponse().setResponseCode(404)
+        }
+    }
+
+    private fun bucket(ids: List<String>) = JSONObject()
+        .put("id", JSONArray(ids))
+        .put("fileCreatedAt", JSONArray(ids.map { "2026-10-15T13:14:22" }))
+        .put("isImage", JSONArray(ids.map { true }))
+        .put("duration", JSONArray(ids.map { JSONObject.NULL }))
+        .put("localOffsetHours", JSONArray(ids.map { 1 }))
+        .toString()
+
+    private fun searchItem(id: String, name: String, month: String = "2026-10", mime: String = "image/jpeg") = """
+        {"id":"$id","originalFileName":"$name","originalMimeType":"$mime","fileCreatedAt":"$month-26T10:03:06.256Z",
+         "localDateTime":"$month-26T11:03:06.256Z","updatedAt":"2026-10-28T10:03:57.626Z","isTrashed":false,
+         "visibility":"timeline","exifInfo":{"fileSizeInByte":10}}"""
+
+    private fun serve(month: String, etag: String, vararg ids: String) {
+        months[month] = ids.toList()
+        monthEtags[month] = etag
+    }
+
+    private fun twoMonths() {
+        serve("2026-10-01", "\"m10\"", "a", "b")
+        serve("2026-09-01", "\"m09\"", "c", "raw")
+        dngs = listOf(searchItem("raw", "IMG_2.dng", "2026-09", "image/dng"))
+        stacks = """[{"primaryAssetId":"a","assets":[{"id":"a"},{"id":"hidden"}]}]"""
+    }
+
+    private fun storedFiles(): Map<String, ByteArray> =
+        storeDir.listFiles().orEmpty().associate { it.name to it.readBytes() }
+
+    private fun assetIds() = repository.timeline.value!!.assets.map { it.id }
+
+    @Test fun `the first refresh loads every month and stores it`() = runBlocking {
+        twoMonths()
+        named += searchItem("a", "IMG_1.jpg")
+        repository.refresh(setOf("IMG_1.jpg"))
+
+        val loaded = repository.timeline.value!!
+        assertEquals(listOf("a", "b", "c", "raw"), loaded.assets.map { it.id })
+        assertEquals(setOf("raw"), loaded.dngIds)
+        assertEquals(mapOf("hidden" to "a"), loaded.stackMembers)
+        assertEquals(listOf("a"), loaded.hits.map { it.details.id })
+        assertTrue(File(storeDir, "month-2026-10-01.json").exists())
+
+        val reread = newRepository()
+        assertNull(reread.timeline.value)
+        reread.load()
+        assertEquals(loaded, reread.timeline.value)
+    }
+
+    @Test fun `an unchanged server costs one overview and one search`() = runBlocking {
+        twoMonths()
+        named += searchItem("a", "IMG_1.jpg")
+        repository.refresh(setOf("IMG_1.jpg"))
+        val before = repository.timeline.value
+        requests.clear()
+
+        repository.refresh(setOf("IMG_1.jpg"))
+
+        assertEquals(listOf("overview", "changed", "stacks"), requests)
+        // The server's clock at the first overview, less a minute of overlap.
+        assertEquals(listOf("2026-10-29T09:59:00Z"), changedSinceAfter)
+        assertEquals(before, repository.timeline.value)
+    }
+
+    @Test fun `a changed month is reloaded with its etag`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        requests.clear()
+        overviewEtag = "\"o2\""
+        serve("2026-10-01", "\"m10b\"", "a", "b", "d")
+
+        repository.refresh(emptySet())
+
+        assertEquals(listOf("month 2026-10-01 \"m10\""), requests.filter { it.startsWith("month") })
+        assertEquals(listOf("a", "b", "d", "c", "raw"), assetIds())
+
+        val reread = newRepository()
+        reread.load()
+        assertEquals(repository.timeline.value, reread.timeline.value)
+    }
+
+    @Test fun `a same-month swap is caught by the change search`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        requests.clear()
+        // Same count, so the overview's ETag and counts do not change; only the change search tells.
+        serve("2026-10-01", "\"m10b\"", "a", "e")
+        changed = listOf(searchItem("e", "IMG_5.jpg", "2026-10"))
+
+        repository.refresh(emptySet())
+
+        assertEquals(listOf("overview", "changed", "month 2026-10-01 \"m10\"", "stacks"), requests)
+        assertEquals(listOf("a", "e", "c", "raw"), assetIds())
+    }
+
+    @Test fun `a changed dng joins the dng ids and one that is no longer a dng leaves`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        changed = listOf(
+            searchItem("c", "IMG_3.dng", "2026-09", "image/dng"),
+            searchItem("raw", "IMG_2.jpg", "2026-09", "image/jpeg"),
+        )
+
+        repository.refresh(emptySet())
+
+        assertEquals(setOf("c"), repository.timeline.value!!.dngIds)
+    }
+
+    @Test fun `a month gone from the overview is dropped`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        overviewEtag = "\"o2\""
+        months.remove("2026-09-01")
+
+        repository.refresh(emptySet())
+
+        assertEquals(listOf("a", "b"), assetIds())
+        assertEquals(false, File(storeDir, "month-2026-09-01.json").exists())
+    }
+
+    @Test fun `a refresh failing midway keeps everything stored`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        val files = storedFiles()
+        val before = repository.timeline.value
+        overviewEtag = "\"o2\""
+        serve("2026-10-01", "\"m10b\"", "a", "b", "d")
+        failingMonth = "2026-10-01"
+
+        repository.refresh(setOf("IMG_9.jpg"))
+
+        assertEquals(files.keys, storedFiles().keys)
+        files.forEach { (name, bytes) -> assertArrayEquals(name, bytes, storedFiles().getValue(name)) }
+        assertEquals(before, repository.timeline.value)
+
+        failingMonth = null
+        changedSinceAfter.clear()
+        repository.refresh(emptySet())
+        assertEquals(listOf("2026-10-29T09:59:00Z"), changedSinceAfter)
+    }
+
+    @Test fun `a month key that is not a date is refused`() = runBlocking {
+        serve("../escape", "\"x\"", "a")
+
+        repository.refresh(emptySet())
+
+        assertNull(repository.timeline.value)
+        assertEquals(listOf("overview"), requests)
+        assertEquals(emptyList<String>(), tmp.root.walk().filter { it.isFile }.map { it.name }.toList())
+    }
+
+    @Test fun `clear waits for a running refresh and leaves nothing`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        overviewEtag = "\"o2\""
+        serve("2026-10-01", "\"m10b\"", "a", "b", "d")
+        holdMonths = true
+
+        val refreshing = launch(Dispatchers.IO) { repository.refresh(emptySet()) }
+        assertTrue(withContext(Dispatchers.IO) { monthEntered.await(10, TimeUnit.SECONDS) })
+        val clearing = launch(Dispatchers.IO) { repository.clear() }
+        delay(300)
+        assertTrue("clear returned while the refresh still ran", clearing.isActive)
+
+        releaseMonth.countDown()
+        withTimeout(10_000) {
+            clearing.join()
+            refreshing.join()
+        }
+
+        assertEquals(emptyMap<String, ByteArray>(), storedFiles())
+        assertNull(repository.timeline.value)
+    }
+
+    @Test fun `without a connection refresh does nothing`() = runBlocking {
+        twoMonths()
+        connected = false
+
+        repository.refresh(setOf("IMG_1.jpg"))
+
+        assertEquals(emptyList<String>(), requests)
+        assertNull(repository.timeline.value)
+    }
+
+    @Test fun `another refresh while one runs returns at once`() = runBlocking {
+        twoMonths()
+        holdMonths = true
+        val first = launch(Dispatchers.IO) { repository.refresh(emptySet()) }
+        assertTrue(withContext(Dispatchers.IO) { monthEntered.await(10, TimeUnit.SECONDS) })
+
+        withTimeout(5_000) { repository.refresh(emptySet()) }
+
+        assertEquals(1, requests.count { it == "overview" })
+        releaseMonth.countDown()
+        withTimeout(10_000) { first.join() }
+        assertEquals(listOf("a", "b", "c", "raw"), assetIds())
+    }
+
+    @Test fun `new phone names are looked up once`() = runBlocking {
+        twoMonths()
+        named += searchItem("a", "IMG_1.jpg")
+        named += searchItem("x", "IMG_7.jpg")
+        repository.refresh(setOf("IMG_1.jpg"))
+        repository.refresh(setOf("IMG_1.jpg", "IMG_7.jpg"))
+        repository.refresh(setOf("IMG_1.jpg", "IMG_7.jpg"))
+
+        assertEquals(listOf(listOf("IMG_1.jpg"), listOf("IMG_7.jpg")), namesAsked)
+        assertEquals(setOf("a", "x"), repository.timeline.value!!.hits.map { it.details.id }.toSet())
+    }
+
+    @Test fun `a changed phone file is looked up again and replaces its hit`() = runBlocking {
+        twoMonths()
+        named += searchItem("a", "IMG_1.jpg")
+        repository.refresh(setOf("IMG_1.jpg"))
+        named.clear()
+        named += searchItem("a2", "IMG_1.jpg")
+        changed = listOf(searchItem("a2", "IMG_1.jpg"))
+
+        repository.refresh(setOf("IMG_1.jpg"))
+
+        assertEquals(listOf(listOf("IMG_1.jpg"), listOf("IMG_1.jpg")), namesAsked)
+        assertEquals(listOf("a2"), repository.timeline.value!!.hits.map { it.details.id })
+    }
+
+    @Test fun `a change hit replaces the stored hit with its id`() = runBlocking {
+        twoMonths()
+        named += searchItem("a", "IMG_1.jpg")
+        repository.refresh(setOf("IMG_1.jpg"))
+        // Renamed on the server: no phone name matches it any more, its id still does.
+        changed = listOf(searchItem("a", "renamed.jpg"))
+
+        repository.refresh(setOf("IMG_1.jpg"))
+
+        assertEquals(listOf("renamed.jpg"), repository.timeline.value!!.hits.map { it.details.originalFileName })
+    }
+
+    @Test fun `a stored month missing its file counts as nothing stored`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        File(storeDir, "month-2026-09-01.json").delete()
+
+        val reread = newRepository()
+        reread.load()
+
+        assertNull(reread.timeline.value)
+    }
+}

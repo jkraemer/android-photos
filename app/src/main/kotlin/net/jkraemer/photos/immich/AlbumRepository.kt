@@ -3,12 +3,8 @@ package net.jkraemer.photos.immich
 import android.util.Log
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.format.DateTimeParseException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -28,7 +24,6 @@ import net.jkraemer.photos.core.albumItems
 import net.jkraemer.photos.core.albumsInDisplayOrder
 import net.jkraemer.photos.core.matchLocalTwin
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 
 private const val TAG = "AlbumRepository"
@@ -49,7 +44,7 @@ class AlbumRepository(
     fun albums(): Flow<List<ImmichAlbum>?> = flow {
         emit(readAlbums())
         refreshing { client.albums() }?.let {
-            writeAtomically(albumsFile(), albumsToJson(it).toString())
+            writeAtomically(albumsFile(), albumsToJson(it).toString(), TAG)
             emit(albumsInDisplayOrder(it))
         }
     }.flowOn(Dispatchers.IO)
@@ -59,7 +54,7 @@ class AlbumRepository(
         val data = MutableStateFlow(readAlbum(albumId))
         launch {
             refreshing { AlbumData(client.albumAssets(albumId), client.albumAssetDetails(albumId)) }?.let {
-                writeAtomically(albumFile(albumId), albumDataToJson(it).toString())
+                writeAtomically(albumFile(albumId), albumDataToJson(it).toString(), TAG)
                 data.value = it
             }
         }
@@ -97,47 +92,15 @@ class AlbumRepository(
     private fun albumsFile() = File(storeDir, "albums.json")
     private fun albumFile(albumId: String) = File(storeDir, "album-$albumId.json")
 
-    private fun readAlbums(): List<ImmichAlbum>? = readStored(albumsFile()) { text ->
+    private fun readAlbums(): List<ImmichAlbum>? = readStored(albumsFile(), TAG) { text ->
         albumsInDisplayOrder(JSONArray(text).objects().map(::albumFromJson))
     }
 
-    private fun readAlbum(albumId: String): AlbumData? = readStored(albumFile(albumId)) { albumDataFromJson(JSONObject(it)) }
+    private fun readAlbum(albumId: String): AlbumData? = readStored(albumFile(albumId), TAG) { albumDataFromJson(JSONObject(it)) }
 
     private fun storedDetails(assetId: String): ImmichAssetDetails? =
         storeDir.listFiles { f -> f.name.startsWith("album-") }.orEmpty()
-            .firstNotNullOfOrNull { f -> readStored(f) { albumDataFromJson(JSONObject(it)) }?.details?.firstOrNull { it.id == assetId } }
-
-    /** A missing or unreadable file counts as nothing stored. */
-    private fun <T> readStored(file: File, parse: (String) -> T): T? =
-        if (!file.exists()) null else try {
-            parse(file.readText())
-        } catch (e: JSONException) {
-            Log.i(TAG, "Ignoring unreadable ${file.name}: $e")
-            null
-        } catch (e: DateTimeParseException) {
-            Log.i(TAG, "Ignoring unreadable ${file.name}: $e")
-            null
-        } catch (e: IOException) {
-            Log.i(TAG, "Ignoring unreadable ${file.name}: $e")
-            null
-        }
-
-    /**
-     * A crash mid-write leaves the old file in place. A write that fails is logged and skipped:
-     * the fresh data is still shown, it just is not stored.
-     */
-    private fun writeAtomically(file: File, text: String) {
-        var temp: File? = null
-        try {
-            storeDir.mkdirs()
-            temp = File.createTempFile("write-", ".tmp", storeDir)
-            temp.writeText(text)
-            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: IOException) {
-            Log.i(TAG, "Could not store ${file.name}: $e")
-            temp?.delete()
-        }
-    }
+            .firstNotNullOfOrNull { f -> readStored(f, TAG) { albumDataFromJson(JSONObject(it)) }?.details?.firstOrNull { it.id == assetId } }
 }
 
 private fun albumsToJson(albums: List<ImmichAlbum>) = JSONArray().apply {
@@ -160,56 +123,11 @@ private fun albumFromJson(json: JSONObject) = ImmichAlbum(
 private fun albumDataToJson(data: AlbumData) = JSONObject()
     .put(
         "assets",
-        JSONArray().apply {
-            data.assets.forEach {
-                put(
-                    JSONObject().put("id", it.id).put("takenAt", it.takenAt.toString())
-                        .put("isImage", it.isImage).put("durationMs", it.durationMs)
-                        .put("utcOffsetSeconds", it.utcOffset?.totalSeconds)
-                        .put("stackCount", it.stackCount),
-                )
-            }
-        },
+        JSONArray().apply { data.assets.forEach { put(assetToJson(it)) } },
     )
     .put("details", JSONArray().apply { data.details.forEach { put(detailsToJson(it)) } })
 
 private fun albumDataFromJson(json: JSONObject) = AlbumData(
-    assets = json.getJSONArray("assets").objects().map {
-        ImmichAsset(
-            id = it.getString("id"),
-            takenAt = Instant.parse(it.getString("takenAt")),
-            isImage = it.getBoolean("isImage"),
-            durationMs = it.getLong("durationMs"),
-            utcOffset = if (it.isNull("utcOffsetSeconds")) null else ZoneOffset.ofTotalSeconds(it.getInt("utcOffsetSeconds")),
-            stackCount = if (it.isNull("stackCount")) null else it.getInt("stackCount"),
-        )
-    },
+    assets = json.getJSONArray("assets").objects().map(::assetFromJson),
     details = json.getJSONArray("details").objects().map(::detailsFromJson),
-)
-
-private fun detailsToJson(d: ImmichAssetDetails) = JSONObject()
-    .put("id", d.id).put("originalFileName", d.originalFileName).put("mimeType", d.mimeType)
-    .put("sizeBytes", d.sizeBytes).put("width", d.width).put("height", d.height)
-    .put("takenAt", d.takenAt.toString()).put("make", d.make).put("model", d.model)
-    .put("lensModel", d.lensModel).put("focalLengthMm", d.focalLengthMm).put("fNumber", d.fNumber)
-    .put("exposureTimeSeconds", d.exposureTimeSeconds).put("iso", d.iso)
-    .put("latitude", d.latitude).put("longitude", d.longitude)
-
-private fun detailsFromJson(json: JSONObject) = ImmichAssetDetails(
-    id = json.getString("id"),
-    originalFileName = json.getString("originalFileName"),
-    mimeType = json.getString("mimeType"),
-    sizeBytes = json.optLongOrNull("sizeBytes"),
-    width = json.optIntOrNull("width"),
-    height = json.optIntOrNull("height"),
-    takenAt = Instant.parse(json.getString("takenAt")),
-    make = json.optStringOrNull("make"),
-    model = json.optStringOrNull("model"),
-    lensModel = json.optStringOrNull("lensModel"),
-    focalLengthMm = json.optDoubleOrNull("focalLengthMm"),
-    fNumber = json.optDoubleOrNull("fNumber"),
-    exposureTimeSeconds = json.optDoubleOrNull("exposureTimeSeconds"),
-    iso = json.optIntOrNull("iso"),
-    latitude = json.optDoubleOrNull("latitude"),
-    longitude = json.optDoubleOrNull("longitude"),
 )
