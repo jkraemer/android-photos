@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeout
 import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.LocalFile
 import net.jkraemer.photos.core.MediaId
+import net.jkraemer.photos.core.Presence
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import okhttp3.OkHttpClient
@@ -46,7 +47,7 @@ class AlbumRepositoryTest {
 
     private val assetWithDetails = "ca982e34-a685-4cb8-9768-da50f8630d60"
     private val assetWithoutDetails = "22aab424-2001-4e5a-aa07-c48e88016bcc"
-    private val twin = LocalFile(7, "IMG_1234.JPG", 426571, Instant.parse("2026-10-15T13:14:22Z"))
+    private val twin = LocalFile(7, "IMG_1234.JPG", 426571, Instant.parse("2026-10-15T13:14:22Z"), inCameraRoll = true)
 
     private fun fixture(name: String) = javaClass.getResource("/immich/$name")!!.readText()
 
@@ -115,7 +116,15 @@ class AlbumRepositoryTest {
     @Test fun itemsGetTwinFromLocalFiles() = runBlocking {
         local.files = listOf(twin)
         val items = repository.albumItems("album-1").nonNull().first { it.any { i -> i.localTwin != null } }
-        assertEquals(7L, items.single { it.id == MediaId.Remote(assetWithDetails) }.localTwin)
+        val withTwin = items.single { it.id == MediaId.Remote(assetWithDetails) }
+        assertEquals(7L, withTwin.localTwin)
+        assertEquals(Presence.PHONE_AND_SERVER, withTwin.presence)
+    }
+
+    @Test fun twinOutsideTheCameraRollIsNotOnThePhone() = runBlocking {
+        local.files = listOf(twin.copy(inCameraRoll = false))
+        val items = repository.albumItems("album-1").nonNull().first { it.any { i -> i.localTwin != null } }
+        assertEquals(Presence.SERVER_ONLY, items.single { it.id == MediaId.Remote(assetWithDetails) }.presence)
     }
 
     @Test fun twinDisappearsOnMediaStoreChange() = runBlocking {

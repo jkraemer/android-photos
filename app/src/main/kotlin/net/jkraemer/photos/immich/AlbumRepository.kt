@@ -82,7 +82,7 @@ class AlbumRepository(
 
     private suspend fun resolved(data: AlbumData): List<MediaItem> {
         val candidates = if (data.details.isEmpty()) emptyList() else local.named(data.details.map { it.originalFileName })
-        val twins = data.details.mapNotNull { d -> matchLocalTwin(d, candidates)?.let { d.id to it.mediaStoreId } }.toMap()
+        val twins = data.details.mapNotNull { d -> matchLocalTwin(d, candidates)?.let { d.id to it } }.toMap()
         return albumItems(data.assets, data.details.associateBy { it.id }, twins, ZoneId.systemDefault())
     }
 

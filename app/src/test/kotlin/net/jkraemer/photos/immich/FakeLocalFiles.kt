@@ -12,5 +12,7 @@ class FakeLocalFiles(var files: List<LocalFile> = emptyList()) : LocalFiles {
         return files.filter { it.displayName in names }
     }
 
+    override suspend fun all(): List<LocalFile> = files
+
     override fun changes() = changed
 }

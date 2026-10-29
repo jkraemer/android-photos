@@ -51,8 +51,14 @@ data class ImmichAssetDetails(
     val longitude: Double?,
 )
 
-/** A camera-roll file that may be an album asset's twin. */
-data class LocalFile(val mediaStoreId: Long, val displayName: String, val sizeBytes: Long, val takenAt: Instant)
+/** A phone file that may be an album asset's twin; [inCameraRoll] is true for `DCIM/Camera/` only. */
+data class LocalFile(
+    val mediaStoreId: Long,
+    val displayName: String,
+    val sizeBytes: Long,
+    val takenAt: Instant,
+    val inCameraRoll: Boolean,
+)
 
 private val TWIN_TIME_TOLERANCE_MS = 1000L
 
@@ -70,11 +76,14 @@ fun matchLocalTwin(details: ImmichAssetDetails, candidates: List<LocalFile>): Lo
             Duration.between(it.takenAt, details.takenAt).abs().toMillis() <= TWIN_TIME_TOLERANCE_MS
     }
 
-/** The album as MediaItems in timeline order, Remote ids, twins filled in from [twins] (asset id → MediaStore id). */
+/**
+ * The album as MediaItems in timeline order, Remote ids, twins filled in from [twins] (asset id → phone file).
+ * An asset counts as on the phone only through a camera-roll twin: a copy synced into another folder is no phone original.
+ */
 fun albumItems(
     assets: List<ImmichAsset>,
     details: Map<String, ImmichAssetDetails>,
-    twins: Map<String, Long>,
+    twins: Map<String, LocalFile>,
     zone: ZoneId,
 ): List<MediaItem> =
     assets.map {
@@ -84,8 +93,10 @@ fun albumItems(
             kind = if (it.isImage) MediaKind.IMAGE else MediaKind.VIDEO,
             mimeType = details[it.id]?.mimeType ?: if (it.isImage) "image/jpeg" else "video/mp4",
             durationMs = it.durationMs,
-            localTwin = twins[it.id],
+            localTwin = twins[it.id]?.mediaStoreId,
             utcOffset = it.utcOffset,
+            presence = if (twins[it.id]?.inCameraRoll == true) Presence.PHONE_AND_SERVER else Presence.SERVER_ONLY,
+            stackCount = it.stackCount,
         )
     }.inTimelineOrder(zone)
 

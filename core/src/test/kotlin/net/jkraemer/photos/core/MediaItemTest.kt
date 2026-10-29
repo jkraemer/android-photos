@@ -5,7 +5,9 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaItemTest {
@@ -64,5 +66,13 @@ class MediaItemTest {
         assertEquals(7L, remoteItem("a", t, localTwin = 7).mediaStoreId)
         assertNull(remoteItem("a", t, localTwin = null).mediaStoreId)
         assertEquals(5L, item(5, t).mediaStoreId)
+    }
+
+    @Test fun `only phone items not known to be backed up can be trashed`() {
+        val t = Instant.parse("2026-10-22T12:00:00Z")
+        assertTrue(item(1, t).canTrash)
+        assertTrue(item(1, t).copy(presence = Presence.PHONE_ONLY).canTrash)
+        assertFalse(item(1, t).copy(presence = Presence.PHONE_AND_SERVER).canTrash)
+        assertFalse(remoteItem("a", t, localTwin = 7).copy(presence = Presence.SERVER_ONLY).canTrash)
     }
 }

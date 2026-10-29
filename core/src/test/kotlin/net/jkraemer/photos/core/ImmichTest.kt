@@ -21,7 +21,7 @@ class ImmichTest {
         exposureTimeSeconds = null, iso = null, latitude = null, longitude = null,
     )
 
-    private val file = LocalFile(5, "IMG_4661.HEIC", 1_710_374, Instant.parse("2026-05-29T04:15:37.000Z"))
+    private val file = LocalFile(5, "IMG_4661.HEIC", 1_710_374, Instant.parse("2026-05-29T04:15:37.000Z"), inCameraRoll = true)
 
     @Test fun version3_3IsSupported() {
         assertTrue(ServerVersion(3, 3, 5).isSupported)
@@ -65,11 +65,11 @@ class ImmichTest {
             ImmichAsset("late", Instant.parse("2026-05-29T10:00:00Z"), isImage = false, durationMs = 4000),
             ImmichAsset("early", Instant.parse("2026-05-29T09:00:00Z"), isImage = true, durationMs = 0),
         )
-        val items = albumItems(assets, mapOf("early" to details.copy(id = "early")), mapOf("early" to 7L), ZoneOffset.UTC)
+        val items = albumItems(assets, mapOf("early" to details.copy(id = "early")), mapOf("early" to file.copy(mediaStoreId = 7, inCameraRoll = false)), ZoneOffset.UTC)
         assertEquals(
             listOf(
-                remoteItem("early", Instant.parse("2026-05-29T09:00:00Z"), localTwin = 7).copy(mimeType = "image/heic"),
-                remoteItem("late", Instant.parse("2026-05-29T10:00:00Z"), MediaKind.VIDEO, durationMs = 4000),
+                remoteItem("early", Instant.parse("2026-05-29T09:00:00Z"), localTwin = 7).copy(mimeType = "image/heic", presence = Presence.SERVER_ONLY),
+                remoteItem("late", Instant.parse("2026-05-29T10:00:00Z"), MediaKind.VIDEO, durationMs = 4000).copy(presence = Presence.SERVER_ONLY),
             ),
             items,
         )
@@ -78,6 +78,25 @@ class ImmichTest {
     @Test fun albumItemsCarryTheCaptureOffset() {
         val assets = listOf(ImmichAsset("a", Instant.parse("2026-05-29T09:00:00Z"), isImage = true, durationMs = 0, utcOffset = ZoneOffset.ofHours(8)))
         assertEquals(ZoneOffset.ofHours(8), albumItems(assets, emptyMap(), emptyMap(), ZoneOffset.UTC).single().utcOffset)
+    }
+
+    @Test fun `an album photo is on the phone only through a camera-roll twin`() {
+        val t = Instant.parse("2026-05-29T09:00:00Z")
+        val assets = listOf("a1", "a2", "a3").map { ImmichAsset(it, t, isImage = true, durationMs = 0) }
+        val twins = mapOf(
+            "a1" to file.copy(mediaStoreId = 1, inCameraRoll = true),
+            "a2" to file.copy(mediaStoreId = 2, inCameraRoll = false),
+        )
+        val items = albumItems(assets, emptyMap(), twins, ZoneOffset.UTC).associateBy { it.id }
+        assertEquals(Presence.PHONE_AND_SERVER, items.getValue(MediaId.Remote("a1")).presence)
+        assertEquals(Presence.SERVER_ONLY, items.getValue(MediaId.Remote("a2")).presence)
+        assertEquals(2L, items.getValue(MediaId.Remote("a2")).localTwin)
+        assertEquals(Presence.SERVER_ONLY, items.getValue(MediaId.Remote("a3")).presence)
+    }
+
+    @Test fun albumItemsCarryTheStackCount() {
+        val assets = listOf(ImmichAsset("a", Instant.parse("2026-05-29T09:00:00Z"), isImage = true, durationMs = 0, stackCount = 3))
+        assertEquals(3, albumItems(assets, emptyMap(), emptyMap(), ZoneOffset.UTC).single().stackCount)
     }
 
     @Test fun nextCoverWraps() {

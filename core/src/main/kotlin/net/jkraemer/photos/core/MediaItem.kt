@@ -33,6 +33,9 @@ sealed interface MediaId : Comparable<MediaId> {
     }
 }
 
+/** Where an item's file lives, once the server's view is known. */
+enum class Presence { PHONE_ONLY, PHONE_AND_SERVER, SERVER_ONLY }
+
 /** One timeline entry; [durationMs] is 0 for images. */
 data class MediaItem(
     val id: MediaId,
@@ -44,7 +47,15 @@ data class MediaItem(
     val localTwin: Long? = null,
     /** The UTC offset at the place of capture, when known; dates then follow the photo's own clock. */
     val utcOffset: ZoneOffset? = null,
+    /** Null when unknown: no connection, or the server's view never loaded. */
+    val presence: Presence? = null,
+    /** The number of assets in the stack this item leads, when it leads one. */
+    val stackCount: Int? = null,
 )
+
+/** A phone file may be trashed unless the server is known to hold a copy of it. */
+val MediaItem.canTrash: Boolean
+    get() = id is MediaId.Local && presence != Presence.PHONE_AND_SERVER
 
 /** The capture moment on the photo's own clock, or on [fallback]'s when its offset is unknown. */
 fun MediaItem.capturedAt(fallback: ZoneId): ZonedDateTime = takenAt.atZone(utcOffset ?: fallback)
