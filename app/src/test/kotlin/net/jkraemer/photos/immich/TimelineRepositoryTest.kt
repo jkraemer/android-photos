@@ -466,13 +466,54 @@ class TimelineRepositoryTest {
     @Test fun `a change hit replaces the stored hit with its id`() = runBlocking {
         twoMonths()
         named += searchItem("a", "IMG_1.jpg")
+        repository.refresh(setOf("IMG_1.jpg", "IMG_9.jpg"))
+        // Renamed on the server to another phone file's name, which the name search does not find yet.
+        changed = listOf(searchItem("a", "IMG_9.jpg"))
+
+        repository.refresh(setOf("IMG_1.jpg", "IMG_9.jpg"))
+
+        assertEquals(listOf("IMG_9.jpg"), repository.timeline.value!!.hits.map { it.details.originalFileName })
+    }
+
+    @Test fun `a hit renamed to no phone file's name is dropped`() = runBlocking {
+        twoMonths()
+        named += searchItem("a", "IMG_1.jpg")
         repository.refresh(setOf("IMG_1.jpg"))
-        // Renamed on the server: no phone name matches it any more, its id still does.
         changed = listOf(searchItem("a", "renamed.jpg"))
 
         repository.refresh(setOf("IMG_1.jpg"))
 
-        assertEquals(listOf("renamed.jpg"), repository.timeline.value!!.hits.map { it.details.originalFileName })
+        assertEquals(emptyList<String>(), repository.timeline.value!!.hits.map { it.details.id })
+    }
+
+    @Test fun `an asset deleted for good drops its hit and its name is looked up again`() = runBlocking {
+        twoMonths()
+        named += searchItem("a", "IMG_1.jpg")
+        repository.refresh(setOf("IMG_1.jpg"))
+        // Deleted without the trash: the month shrinks, and no change search finds it.
+        overviewEtag = "\"o2\""
+        serve("2026-10-01", "\"m10b\"", "b")
+        named.clear()
+
+        repository.refresh(setOf("IMG_1.jpg"))
+
+        assertEquals(emptyList<String>(), repository.timeline.value!!.hits.map { it.details.id })
+        assertEquals(listOf(listOf("IMG_1.jpg"), listOf("IMG_1.jpg")), namesAsked)
+    }
+
+    @Test fun `names and hits of files gone from the phone are forgotten`() = runBlocking {
+        twoMonths()
+        named += searchItem("a", "IMG_1.jpg")
+        named += searchItem("x", "IMG_7.jpg")
+        repository.refresh(setOf("IMG_1.jpg", "IMG_7.jpg"))
+
+        repository.refresh(setOf("IMG_1.jpg"))
+        assertEquals(listOf("a"), repository.timeline.value!!.hits.map { it.details.id })
+
+        // Back on the phone, it is looked up again.
+        repository.refresh(setOf("IMG_1.jpg", "IMG_7.jpg"))
+        assertEquals(listOf(listOf("IMG_1.jpg", "IMG_7.jpg"), listOf("IMG_7.jpg")), namesAsked)
+        assertEquals(setOf("a", "x"), repository.timeline.value!!.hits.map { it.details.id }.toSet())
     }
 
     @Test fun `a stored month missing its file counts as nothing stored`() = runBlocking {

@@ -95,7 +95,7 @@ class TimelineRepository(
 
     /**
      * Asks the server what changed and stores it; [phoneNames] are the camera roll's file names, whose
-     * server copies are looked up once each. Returns at once while another refresh or [clear] runs.
+     * server copies are looked up once each; names no longer on the phone are forgotten with their hits. Returns at once while another refresh or [clear] runs.
      * When the server is switched meanwhile, nothing is stored and the new server is asked instead:
      * a refresh asked for the new one while this one ran has returned without doing anything.
      */
@@ -190,13 +190,20 @@ class TimelineRepository(
         }
         val stackMembers = client.stacks()
 
-        val lookedUp = before?.lookedUpNames.orEmpty()
+        // An asset that left the timeline without a change hit was deleted for good (trash off, or forced):
+        // its phone file's name is looked up again, which drops the hit that made the file a twin.
+        val timelineIds = months.values.flatMap { m -> m.assets.map { it.id } }.toSet() + changes.map { it.details.id }
+        val deletedIds = before?.months?.values.orEmpty().flatMap { m -> m.assets.map { it.id } }.toSet() - timelineIds
+        val deletedNames = before?.hits.orEmpty().filter { it.details.id in deletedIds }.map { it.details.originalFileName }.toSet()
+        // Only the phone's current names are kept, so what is stored stays as large as the camera roll.
+        val lookedUp = before?.lookedUpNames.orEmpty().intersect(phoneNames) - deletedNames
         val toLookUp = (phoneNames - lookedUp) + changes.map { it.details.originalFileName }.filter { it in phoneNames }
         val found = client.assetsNamed(toLookUp)
         val foundIds = found.map { it.details.id }.toSet()
         val changedById = changes.associateBy { it.details.id }
         val hits = (found + before?.hits.orEmpty().filter { it.details.originalFileName !in toLookUp && it.details.id !in foundIds })
             .map { changedById[it.details.id] ?: it }
+            .filter { it.details.originalFileName in phoneNames }
 
         return StoredTimeline(
             serverUrl = serverUrl,
