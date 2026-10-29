@@ -51,6 +51,17 @@ data class ImmichAssetDetails(
     val longitude: Double?,
 )
 
+/** How many assets the library timeline holds for one month; [month] is the bucket key, e.g. "2026-10-01". */
+data class MonthCount(val month: String, val count: Int)
+
+/** An asset found by metadata search; [month] is the bucket of its local capture date. */
+data class ImmichSearchHit(
+    val details: ImmichAssetDetails,
+    val updatedAt: Instant,
+    val month: String,
+    val isTrashed: Boolean,
+)
+
 /** A phone file that may be an album asset's twin; [inCameraRoll] is true for `DCIM/Camera/` only. */
 data class LocalFile(
     val mediaStoreId: Long,

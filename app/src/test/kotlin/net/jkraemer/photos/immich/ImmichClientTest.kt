@@ -3,6 +3,7 @@ package net.jkraemer.photos.immich
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
+import net.jkraemer.photos.core.MonthCount
 import net.jkraemer.photos.core.ServerVersion
 import net.jkraemer.photos.media.ApiKeyInterceptor
 import okhttp3.OkHttpClient
@@ -10,10 +11,12 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.json.JSONObject
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
@@ -175,6 +178,130 @@ class ImmichClientTest {
 
         version(v335); respond("[]")
         assertEquals(ConnectionCheck.Ok, client.check(connection))
+    }
+
+    private val date = "Thu, 29 Oct 2026 10:00:00 GMT"
+    private val serverDate = Instant.parse("2026-10-29T10:00:00Z")
+
+    private fun searchItem(id: String, name: String, mime: String = "image/jpeg", trashed: Boolean = false) = """
+        {"id":"$id","originalFileName":"$name","originalMimeType":"$mime","fileCreatedAt":"2026-10-26T10:03:06.256Z",
+         "localDateTime":"2026-10-26T18:03:06.256Z","updatedAt":"2026-10-26T10:03:57.626Z","isTrashed":$trashed,
+         "visibility":"timeline","exifInfo":{"fileSizeInByte":10}}"""
+
+    private fun searchPage(items: List<String>, next: String? = null) =
+        """{"assets":{"items":[${items.joinToString(",")}],"nextCursor":${next?.let { "\"$it\"" }}}}"""
+
+    @Test fun overviewSendsTheEtagAndReadsNotModified() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(304).setHeader("Date", date))
+        val answer = client.timelineOverview("\"1862-abc\"")
+        assertEquals(Conditional.NotModified(serverDate), answer)
+        val request = server.takeRequest()
+        assertEquals("\"1862-abc\"", request.getHeader("If-None-Match"))
+        assertEquals("/api/timeline/buckets?visibility=timeline&withPartners=false&withStacked=true", request.path)
+    }
+
+    @Test fun overviewReadsCountsAndEtag() = runBlocking {
+        server.enqueue(
+            MockResponse().setHeader("Date", date).setHeader("ETag", "\"e1\"")
+                .setBody("""[{"timeBucket":"2026-10-01","count":55}]"""),
+        )
+        assertEquals(
+            Conditional.Fresh(listOf(MonthCount("2026-10-01", 55)), "\"e1\"", serverDate),
+            client.timelineOverview(null),
+        )
+        assertNull(server.takeRequest().getHeader("If-None-Match"))
+    }
+
+    @Test fun monthReadsAssetsWithTheLibraryParameters() = runBlocking {
+        server.enqueue(MockResponse().setHeader("Date", date).setHeader("ETag", "\"m1\"").setBody(fixture("bucket.json")))
+        val answer = client.timelineMonth("2026-10-01", "\"old\"") as Conditional.Fresh
+        assertEquals(3, answer.value.size)
+        assertEquals("\"m1\"", answer.etag)
+        val request = server.takeRequest()
+        assertEquals("\"old\"", request.getHeader("If-None-Match"))
+        assertEquals(
+            "/api/timeline/bucket?timeBucket=2026-10-01&visibility=timeline&withPartners=false&withStacked=true",
+            request.path,
+        )
+    }
+
+    @Test fun monthNotModified() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(304).setHeader("Date", date))
+        assertEquals(Conditional.NotModified(serverDate), client.timelineMonth("2026-10-01", "\"m1\""))
+    }
+
+    @Test fun overviewFailureOtherThanNotModifiedIsAnError() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(500))
+        try {
+            client.timelineOverview(null)
+            org.junit.Assert.fail("expected ImmichException")
+        } catch (e: ImmichException) {
+            assertTrue(e.message!!.contains("500"))
+        }
+    }
+
+    @Test fun changedSinceIncludesTrashedHits() = runBlocking {
+        respond(searchPage(listOf(searchItem("a", "IMG_1.JPG", trashed = true))))
+        val hits = client.changedSince(Instant.parse("2026-10-22T00:00:00Z"))
+        val request = server.takeRequest()
+        assertEquals("/api/search/metadata", request.path)
+        val body = JSONObject(request.body.readUtf8())
+        assertEquals("2026-10-22T00:00:00Z", body.getJSONObject("filter").getJSONObject("updatedAt").getString("gt"))
+        assertTrue(body.getBoolean("withExif"))
+        assertEquals(1, hits.size)
+        assertTrue(hits[0].isTrashed)
+        assertEquals("2026-10-01", hits[0].month)
+        assertEquals(Instant.parse("2026-10-26T10:03:57.626Z"), hits[0].updatedAt)
+        assertEquals("IMG_1.JPG", hits[0].details.originalFileName)
+    }
+
+    @Test fun changedSinceFollowsTheCursor() = runBlocking {
+        respond(searchPage(listOf(searchItem("a", "A.JPG")), next = "c1"))
+        respond(searchPage(listOf(searchItem("b", "B.JPG"))))
+        assertEquals(listOf("a", "b"), client.changedSince(Instant.EPOCH).map { it.details.id })
+        server.takeRequest()
+        assertEquals("c1", JSONObject(server.takeRequest().body.readUtf8()).getString("cursor"))
+    }
+
+    @Test fun assetsNamedAsksInChunksOf500() = runBlocking {
+        respond(searchPage(listOf(searchItem("a", "n0.jpg"))))
+        respond(searchPage(listOf(searchItem("b", "n500.jpg"))))
+        val hits = client.assetsNamed((0..500).map { "n$it.jpg" })
+        assertEquals(listOf("a", "b"), hits.map { it.details.id })
+        val first = JSONObject(server.takeRequest().body.readUtf8())
+        val second = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(500, first.getJSONObject("filter").getJSONObject("originalFileName").getJSONArray("in").length())
+        assertEquals(1, second.getJSONObject("filter").getJSONObject("originalFileName").getJSONArray("in").length())
+        assertTrue(first.getBoolean("withExif"))
+        assertFalse(first.getJSONObject("filter").has("visibility"))
+    }
+
+    @Test fun assetsNamedWithoutNamesAsksNothing() = runBlocking {
+        assertEquals(emptyList<Any>(), client.assetsNamed(emptyList()))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun dngAssetIdsKeepRealDngsOnly() = runBlocking {
+        respond(
+            searchPage(
+                listOf(searchItem("d", "A.dng", "image/dng"), searchItem("x", "B.dng", "image/jpeg")),
+            ),
+        )
+        assertEquals(setOf("d"), client.dngAssetIds())
+        val filter = JSONObject(server.takeRequest().body.readUtf8()).getJSONObject("filter")
+        assertEquals(".dng", filter.getJSONObject("originalFileName").getString("endsWith"))
+        assertEquals("timeline", filter.getJSONObject("visibility").getString("eq"))
+    }
+
+    @Test fun stacksWithoutPermissionAreNone() = runBlocking {
+        respond("""{"message":"Missing required permission: stack.read"}""", code = 403)
+        assertEquals(emptyMap<String, String>(), client.stacks())
+    }
+
+    @Test fun stacksMapHiddenMembersToPrimary() = runBlocking {
+        respond("""[{"id":"s","primaryAssetId":"p","assets":[{"id":"p"},{"id":"m"}]}]""")
+        assertEquals(mapOf("m" to "p"), client.stacks())
+        assertEquals("/api/stacks", server.takeRequest().path)
     }
 
     @Test fun checkUsesTheCandidateOnly() = runBlocking {
