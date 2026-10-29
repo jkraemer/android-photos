@@ -50,11 +50,11 @@ import kotlinx.coroutines.launch
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.InfoText
 import net.jkraemer.photos.core.Presence
+import net.jkraemer.photos.core.coordinates
+import net.jkraemer.photos.core.findLinks
 import net.jkraemer.photos.ui.CloudDoneIcon
 import net.jkraemer.photos.ui.CloudIcon
 import net.jkraemer.photos.ui.CloudOffIcon
-import net.jkraemer.photos.core.coordinates
-import net.jkraemer.photos.core.findLinks
 
 private val CARD_COLOR = Color(0xFF1C1C1E)
 private val CARD_SHAPE = RoundedCornerShape(16.dp)

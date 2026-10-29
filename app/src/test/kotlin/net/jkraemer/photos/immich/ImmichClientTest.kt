@@ -9,14 +9,15 @@ import net.jkraemer.photos.media.ApiKeyInterceptor
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
-import org.json.JSONObject
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
@@ -234,7 +235,7 @@ class ImmichClientTest {
         server.enqueue(MockResponse().setResponseCode(500))
         try {
             client.timelineOverview(null)
-            org.junit.Assert.fail("expected ImmichException")
+            fail("expected ImmichException")
         } catch (e: ImmichException) {
             assertTrue(e.message!!.contains("500"))
         }

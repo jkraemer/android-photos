@@ -78,11 +78,11 @@ import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.InfoFormat
 import net.jkraemer.photos.core.InfoText
-import net.jkraemer.photos.core.canTrash
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.MediaMetadata
+import net.jkraemer.photos.core.canTrash
 import net.jkraemer.photos.core.neighbourAfterRemoval
 import net.jkraemer.photos.core.panelOpenAfterDrag
 import net.jkraemer.photos.media.LocalMediaSources
