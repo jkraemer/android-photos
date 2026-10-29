@@ -103,18 +103,25 @@ fun albumItems(
     zone: ZoneId,
 ): List<MediaItem> =
     assets.map {
-        MediaItem(
-            id = MediaId.Remote(it.id),
-            takenAt = it.takenAt,
-            kind = if (it.isImage) MediaKind.IMAGE else MediaKind.VIDEO,
-            mimeType = details[it.id]?.mimeType ?: if (it.isImage) "image/jpeg" else "video/mp4",
-            durationMs = it.durationMs,
+        it.toMediaItem(
+            mimeType = details[it.id]?.mimeType,
             localTwin = twins[it.id]?.mediaStoreId,
-            utcOffset = it.utcOffset,
             presence = if (twins[it.id]?.inCameraRoll == true) Presence.PHONE_AND_SERVER else Presence.SERVER_ONLY,
-            stackCount = it.stackCount,
         )
     }.inTimelineOrder(zone)
+
+/** A server asset as a Remote MediaItem; [mimeType] defaults by kind when the details are unknown. */
+fun ImmichAsset.toMediaItem(mimeType: String?, localTwin: Long?, presence: Presence) = MediaItem(
+    id = MediaId.Remote(id),
+    takenAt = takenAt,
+    kind = if (isImage) MediaKind.IMAGE else MediaKind.VIDEO,
+    mimeType = mimeType ?: if (isImage) "image/jpeg" else "video/mp4",
+    durationMs = durationMs,
+    localTwin = localTwin,
+    utcOffset = utcOffset,
+    presence = presence,
+    stackCount = stackCount,
+)
 
 /** The cover after [current] among [candidates] (album order), wrapping; [current] if it is the only one; null if none. */
 fun nextCover(candidates: List<MediaId>, current: MediaId?): MediaId? {

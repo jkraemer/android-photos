@@ -31,14 +31,15 @@ fun libraryItems(
 
     val twinHitIdByFile = mutableMapOf<Long, String>()
     val twinFileByAsset = mutableMapOf<String, LocalFile>()
-    for (hit in server.hits.filterNot { it.isTrashed }) {
+    val assetsById = server.assets.associateBy { it.id }
+    // Hits of timeline assets first, so a file two hits match is claimed by the asset the timeline shows.
+    for (hit in server.hits.filterNot { it.isTrashed }.sortedBy { it.details.id !in assetsById }) {
         val twin = matchLocalTwin(hit.details, phoneFiles) ?: continue
         twinHitIdByFile.putIfAbsent(twin.mediaStoreId, hit.details.id)
         twinFileByAsset[hit.details.id] = twin
     }
 
     val cameraRollIds = cameraRoll.map { it.id }.toSet()
-    val assetsById = server.assets.associateBy { it.id }
     val hitsById = server.hits.associateBy { it.details.id }
     val mergedAssetIds = mutableSetOf<String>()
 
@@ -48,7 +49,7 @@ fun libraryItems(
                 presence = Presence.PHONE_ONLY,
                 utcOffset = phoneOffset(item.id.mediaStoreId),
             )
-        if (hitId in server.stackMembers) return@mapNotNull null
+        if (server.stackMembers[hitId] in assetsById) return@mapNotNull null
         mergedAssetIds += hitId
         val asset = assetsById[hitId]
         item.copy(
@@ -62,16 +63,10 @@ fun libraryItems(
         .filter { it.id !in mergedAssetIds && it.id !in server.dngIds }
         .map { asset ->
             val twin = twinFileByAsset[asset.id]?.takeIf { MediaId.Local(it.mediaStoreId) !in cameraRollIds }
-            MediaItem(
-                id = MediaId.Remote(asset.id),
-                takenAt = asset.takenAt,
-                kind = if (asset.isImage) MediaKind.IMAGE else MediaKind.VIDEO,
-                mimeType = hitsById[asset.id]?.details?.mimeType ?: if (asset.isImage) "image/jpeg" else "video/mp4",
-                durationMs = asset.durationMs,
+            asset.toMediaItem(
+                mimeType = hitsById[asset.id]?.details?.mimeType,
                 localTwin = twin?.mediaStoreId,
-                utcOffset = asset.utcOffset,
                 presence = Presence.SERVER_ONLY,
-                stackCount = asset.stackCount,
             )
         }
 

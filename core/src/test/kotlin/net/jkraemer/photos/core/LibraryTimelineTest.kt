@@ -4,7 +4,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LibraryTimelineTest {
@@ -98,6 +97,34 @@ class LibraryTimelineTest {
 
         assertEquals(listOf(MediaId.Remote("a")), result.map { it.id })
         assertEquals(7L, result[0].localTwin)
+        assertEquals(Presence.SERVER_ONLY, result[0].presence)
+    }
+
+    @Test
+    fun `a file two hits match is shown once, as the timeline asset`() {
+        val result = merge(
+            listOf(item(1, at)),
+            server(
+                listOf(asset("a", offset = ZoneOffset.ofHours(2))),
+                hits = listOf(hit("archived-copy", "IMG_1.jpg"), hit("a", "IMG_1.jpg")),
+            ),
+            listOf(file(1, "IMG_1.jpg")),
+        )
+
+        assertEquals(listOf(MediaId.Local(1)), result.map { it.id })
+        assertEquals(ZoneOffset.ofHours(2), result[0].utcOffset)
+    }
+
+    @Test
+    fun `a twin of a stack member whose leader is not in the timeline stays visible`() {
+        val result = merge(
+            listOf(item(1, at)),
+            server(stackMembers = mapOf("member" to "archived-leader"), hits = listOf(hit("member", "IMG_1.jpg"))),
+            listOf(file(1, "IMG_1.jpg")),
+        )
+
+        assertEquals(listOf(MediaId.Local(1)), result.map { it.id })
+        assertEquals(Presence.PHONE_AND_SERVER, result[0].presence)
     }
 
     @Test
@@ -191,18 +218,17 @@ class LibraryTimelineTest {
 
     @Test
     fun `monthsToReload finds changed counts, new and gone months, hits and moved photos`() {
-        val stored = listOf(MonthCount("2026-01-01", 3), MonthCount("2026-02-01", 2), MonthCount("2026-03-01", 5), MonthCount("2026-04-01", 1))
-        val fresh = listOf(MonthCount("2026-01-01", 3), MonthCount("2026-02-01", 4), MonthCount("2026-04-01", 1), MonthCount("2026-05-01", 1))
+        val stored = listOf(MonthCount("2026-01-01", 3), MonthCount("2026-02-01", 2), MonthCount("2026-03-01", 5), MonthCount("2026-04-01", 1), MonthCount("2026-06-01", 7))
+        val fresh = listOf(MonthCount("2026-01-01", 3), MonthCount("2026-02-01", 4), MonthCount("2026-04-01", 1), MonthCount("2026-05-01", 1), MonthCount("2026-06-01", 7))
         val hits = listOf(
             hit("edited", "a.jpg").copy(month = "2026-01-01"),
             hit("moved", "b.jpg").copy(month = "2026-04-01"),
             hit("same", "c.jpg").copy(month = "2026-04-01"),
         )
-        val storedMonths = mapOf("moved" to "2026-03-01", "same" to "2026-04-01")
+        val storedMonths = mapOf("moved" to "2026-06-01", "same" to "2026-04-01")
 
         val months = monthsToReload(stored, fresh, hits) { storedMonths[it] }
 
-        assertEquals(setOf("2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01"), months)
-        assertNull(storedMonths["edited"])
+        assertEquals(setOf("2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01"), months)
     }
 }
