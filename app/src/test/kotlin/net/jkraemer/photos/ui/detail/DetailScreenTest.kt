@@ -124,7 +124,7 @@ class DetailScreenTest {
     }
 
     private fun showsItem(id: Long) =
-        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(hourly.first { it.mediaStoreId == id }.takenAt))
+        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(hourly.first { it.mediaStoreId == id }))
 
     @Test fun `opens on the tapped item`() {
         open(10)
@@ -274,7 +274,7 @@ class DetailScreenTest {
         // The finger let go two slots on; momentum carries the strip further.
         val shown = compose.onNodeWithTag("timestamp").fetchSemanticsNode()
             .config[SemanticsProperties.Text].single().text
-        val shownId = hourly.first { labels.timestamp(it.takenAt) == shown }.mediaStoreId!!
+        val shownId = hourly.first { labels.timestamp(it) == shown }.mediaStoreId!!
         assertTrue("landed on $shownId", shownId > 13)
         assertEquals(0f, offCentre(shownId), 1f)
     }
@@ -312,7 +312,7 @@ class DetailScreenTest {
         items = hourly.filter { it.mediaStoreId != 10L }
         // The first frame may still show item 10 (it has not seen the new
         // list yet); no frame may lose the pager or name another item.
-        val allowed = listOf(9L, 10L).map { id -> labels.timestamp(hourly.first { it.mediaStoreId == id }.takenAt) }
+        val allowed = listOf(9L, 10L).map { id -> labels.timestamp(hourly.first { it.mediaStoreId == id }) }
         repeat(5) {
             compose.mainClock.advanceTimeByFrame()
             compose.onNodeWithTag("pager").assertExists()
@@ -577,7 +577,7 @@ class DetailScreenTest {
     @Test fun `a server-only album photo without a server shows an empty page`() {
         items = listOf(remoteItem("abc", start))
         openAlbum("abc", MediaSources(null))
-        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(start))
+        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(item(0, start)))
         assertTrue(requested().toString(), requested().none { it is String })
     }
 
@@ -587,7 +587,7 @@ class DetailScreenTest {
         openAlbum("abc")
         items = listOf(older, remoteItem("abc", start.plusSeconds(3600)))
         compose.waitForIdle()
-        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(start.plusSeconds(3600)))
+        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(item(0, start.plusSeconds(3600))))
         assertEquals(emptyList<MediaId?>(), closed)
         assertTrue(requested().toString(), "https://immich.areca.cx/api/assets/abc/thumbnail?size=preview" in requested())
     }
@@ -621,6 +621,6 @@ class DetailScreenTest {
         compose.waitForIdle()
         compose.onNodeWithTag("pager").performClick()
         compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(start.plusSeconds(3600)))
+        compose.onNodeWithTag("timestamp").assertTextEquals(labels.timestamp(item(0, start.plusSeconds(3600))))
     }
 }

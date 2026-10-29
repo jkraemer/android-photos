@@ -6,6 +6,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeParseException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -81,7 +82,7 @@ class AlbumRepository(
     private suspend fun resolved(data: AlbumData): List<MediaItem> {
         val candidates = if (data.details.isEmpty()) emptyList() else local.named(data.details.map { it.originalFileName })
         val twins = data.details.mapNotNull { d -> matchLocalTwin(d, candidates)?.let { d.id to it.mediaStoreId } }.toMap()
-        return albumItems(data.assets, data.details.associateBy { it.id }, twins)
+        return albumItems(data.assets, data.details.associateBy { it.id }, twins, ZoneId.systemDefault())
     }
 
     /** The server's answer, or null (logged once) when it cannot be had or read. */

@@ -2,7 +2,6 @@ package net.jkraemer.photos.core
 
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
-import java.time.Instant
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -61,8 +60,8 @@ class InfoFormat(private val locale: Locale) {
     private val oneDecimal = DecimalFormat("0.0", symbols)
     private val signedUpToOneDecimal = DecimalFormat("+0.#;-0.#", symbols)
 
-    fun text(meta: MediaMetadata, takenAt: Instant, labels: DateLabels): InfoText = InfoText(
-        date = labels.infoDate(takenAt),
+    fun text(meta: MediaMetadata, item: MediaItem, labels: DateLabels): InfoText = InfoText(
+        date = labels.infoDate(item),
         fileName = meta.displayName,
         camera = cameraName(meta.make, meta.model),
         badge = badge(meta),

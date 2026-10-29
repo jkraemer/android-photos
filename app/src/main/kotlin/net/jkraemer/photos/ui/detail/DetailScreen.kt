@@ -250,7 +250,7 @@ fun DetailScreen(
         val panelShown = panelFraction > 0f
         val format = remember(labels) { InfoFormat(labels.locale) }
         val read by produceState<Pair<MediaId, InfoText>?>(null, current.id, locationGranted, panelShown) {
-            if (panelShown) value = current.id to format.text(info.metadata(current, locationGranted), current.takenAt, labels)
+            if (panelShown) value = current.id to format.text(info.metadata(current, locationGranted), current, labels)
         }
         val shownInfo = read?.takeIf { it.first == current.id }?.second
         val location = shownInfo?.location
@@ -389,7 +389,7 @@ fun DetailScreen(
                 IconButton(onClick = { close(currentId) }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
-                Text(labels.timestamp(current.takenAt), Modifier.weight(1f).testTag("timestamp"), color = Color.White)
+                Text(labels.timestamp(current), Modifier.weight(1f).testTag("timestamp"), color = Color.White)
                 IconButton(onClick = { actions.share(current) }) {
                     Icon(Icons.Filled.Share, contentDescription = "Share", tint = Color.White)
                 }

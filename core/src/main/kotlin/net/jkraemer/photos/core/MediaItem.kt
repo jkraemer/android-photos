@@ -1,6 +1,9 @@
 package net.jkraemer.photos.core
 
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 
 enum class MediaKind { IMAGE, VIDEO }
 
@@ -39,7 +42,12 @@ data class MediaItem(
     val durationMs: Long,
     /** MediaStore id of the same file on the phone, for a Remote item that has one. */
     val localTwin: Long? = null,
+    /** The UTC offset at the place of capture, when known; dates then follow the photo's own clock. */
+    val utcOffset: ZoneOffset? = null,
 )
+
+/** The capture moment on the photo's own clock, or on [fallback]'s when its offset is unknown. */
+fun MediaItem.capturedAt(fallback: ZoneId): ZonedDateTime = takenAt.atZone(utcOffset ?: fallback)
 
 /** The MediaStore row to read this item from, or null when only the server has it. */
 val MediaItem.mediaStoreId: Long?
@@ -54,6 +62,6 @@ fun captureInstant(dateTakenMs: Long?, dateModifiedSec: Long): Instant =
     if (dateTakenMs != null && dateTakenMs > 0) Instant.ofEpochMilli(dateTakenMs)
     else Instant.ofEpochSecond(dateModifiedSec)
 
-/** Oldest first; the id breaks ties so the order is stable across queries. */
-fun List<MediaItem>.inTimelineOrder(): List<MediaItem> =
-    sortedWith(compareBy<MediaItem> { it.takenAt }.thenBy { it.id })
+/** Oldest first by local capture time; the instant, then the id, break ties so the order is stable across queries. */
+fun List<MediaItem>.inTimelineOrder(fallback: ZoneId): List<MediaItem> =
+    sortedWith(compareBy<MediaItem> { it.capturedAt(fallback).toLocalDateTime() }.thenBy { it.takenAt }.thenBy { it.id })

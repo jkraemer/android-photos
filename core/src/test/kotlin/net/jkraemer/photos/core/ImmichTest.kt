@@ -1,6 +1,7 @@
 package net.jkraemer.photos.core
 
 import java.time.Instant
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,7 +65,7 @@ class ImmichTest {
             ImmichAsset("late", Instant.parse("2026-05-29T10:00:00Z"), isImage = false, durationMs = 4000),
             ImmichAsset("early", Instant.parse("2026-05-29T09:00:00Z"), isImage = true, durationMs = 0),
         )
-        val items = albumItems(assets, mapOf("early" to details.copy(id = "early")), mapOf("early" to 7L))
+        val items = albumItems(assets, mapOf("early" to details.copy(id = "early")), mapOf("early" to 7L), ZoneOffset.UTC)
         assertEquals(
             listOf(
                 remoteItem("early", Instant.parse("2026-05-29T09:00:00Z"), localTwin = 7).copy(mimeType = "image/heic"),

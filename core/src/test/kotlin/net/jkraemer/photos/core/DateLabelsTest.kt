@@ -2,14 +2,16 @@ package net.jkraemer.photos.core
 
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DateLabelsTest {
     private val berlin = ZoneId.of("Europe/Berlin")
-    private val at = Instant.parse("2026-10-22T12:03:00Z")
+    private val at = item(1, Instant.parse("2026-10-22T12:03:00Z"))
     private val uk = DateLabels(Locale.UK, berlin)
     private val de = DateLabels(Locale.GERMANY, berlin)
 
@@ -35,5 +37,13 @@ class DateLabelsTest {
     @Test fun `timestamp is local date and time`() = assertEquals("22 Oct 2026, 14:03", uk.timestamp(at))
 
     @Test fun `info date is weekday, date and time`() =
-        assertEquals("Thursday · 22 Oct 2026 · 10:00", uk.infoDate(Instant.parse("2026-10-22T08:00:00Z")))
+        assertEquals("Thursday · 22 Oct 2026 · 10:00", uk.infoDate(item(1, Instant.parse("2026-10-22T08:00:00Z"))))
+
+    @Test fun `labels show the photo's local day`() {
+        val labels = DateLabels(Locale.UK, berlin)
+        val item = item(1, Instant.parse("2026-10-31T20:00:00Z")).copy(utcOffset = ZoneOffset.ofHours(8))
+        assertEquals("1 Nov 2026", labels.floating(ZoomLevel.LARGE, item))
+        assertEquals(Headline("Nov", "2026"), labels.header(ZoomLevel.SMALL, item))
+        assertTrue(labels.infoDate(item).startsWith("Sunday · 1 Nov 2026 · 04:00"))
+    }
 }

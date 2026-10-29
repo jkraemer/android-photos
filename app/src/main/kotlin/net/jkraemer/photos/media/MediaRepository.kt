@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.awaitClose
@@ -104,7 +105,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) : MediaReposit
                     ),
                 )
             }
-            return items.inTimelineOrder()
+            return items.inTimelineOrder(ZoneId.systemDefault())
         }
     }
 }

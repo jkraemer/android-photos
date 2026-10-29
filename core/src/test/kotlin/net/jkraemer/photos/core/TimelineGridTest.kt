@@ -3,6 +3,7 @@ package net.jkraemer.photos.core
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.system.measureTimeMillis
 import net.jkraemer.photos.core.GridEntry.Cell
 import net.jkraemer.photos.core.GridEntry.Header
@@ -17,6 +18,16 @@ class TimelineGridTest {
         item(2, Instant.parse("2026-09-20T12:00:00Z")),
         item(3, Instant.parse("2026-10-05T12:00:00Z")),
     )
+
+    @Test fun `a month header follows the photo's own offset`() {
+        // 2026-10-31T20:00Z is November 1st, 04:00 in UTC+8, still October 31st in Berlin.
+        val items = listOf(
+            item(1, Instant.parse("2026-10-30T12:00:00Z")),
+            item(2, Instant.parse("2026-10-31T20:00:00Z")).copy(utcOffset = ZoneOffset.ofHours(8)),
+        )
+        val grid = TimelineGrid(items, ZoomLevel.SMALL, ZoneId.of("Europe/Berlin"))
+        assertEquals(2, grid.entries.count { it is Header })
+    }
 
     @Test fun `LARGE and MEDIUM have no headers`() {
         val expected = listOf(Cell(0), Cell(1), Cell(2))

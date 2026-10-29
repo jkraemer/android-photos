@@ -2,6 +2,7 @@ package net.jkraemer.photos.core
 
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 
 data class ServerVersion(val major: Int, val minor: Int, val patch: Int) {
     /** The album and metadata endpoints this app uses exist from 3.3 on. */
@@ -66,6 +67,7 @@ fun albumItems(
     assets: List<ImmichAsset>,
     details: Map<String, ImmichAssetDetails>,
     twins: Map<String, Long>,
+    zone: ZoneId,
 ): List<MediaItem> =
     assets.map {
         MediaItem(
@@ -76,7 +78,7 @@ fun albumItems(
             durationMs = it.durationMs,
             localTwin = twins[it.id],
         )
-    }.inTimelineOrder()
+    }.inTimelineOrder(zone)
 
 /** The cover after [current] among [candidates] (album order), wrapping; [current] if it is the only one; null if none. */
 fun nextCover(candidates: List<MediaId>, current: MediaId?): MediaId? {

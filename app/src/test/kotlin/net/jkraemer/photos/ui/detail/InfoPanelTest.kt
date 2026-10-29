@@ -16,6 +16,7 @@ import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.InfoFormat
 import net.jkraemer.photos.core.InfoText
 import net.jkraemer.photos.core.MediaMetadata
+import net.jkraemer.photos.item
 import net.jkraemer.photos.pixelMetadata
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -29,7 +30,7 @@ import org.robolectric.annotation.Config
 class InfoPanelTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val labels = DateLabels(Locale.UK, ZoneId.of("Europe/Berlin"))
-    private val takenAt = Instant.parse("2026-10-22T08:00:00Z")
+    private val takenAt = item(1, Instant.parse("2026-10-22T08:00:00Z"))
     private val format = InfoFormat(Locale.UK)
     private val shownOnMap = mutableListOf<GeoPoint>()
     private var showLocationTaps = 0

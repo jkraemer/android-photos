@@ -87,7 +87,7 @@ class PhotoInfoTest {
 
     @Test fun `all-empty metadata keeps date, file and badge`() = assertEquals(
         InfoText("Thursday · 22 Oct 2026 · 10:00", "a.png", null, "PNG", null, null, emptyList(), null),
-        uk.text(MediaMetadata("a.png", "image/png"), Instant.parse("2026-10-22T08:00:00Z"), labels),
+        uk.text(MediaMetadata("a.png", "image/png"), item(1, Instant.parse("2026-10-22T08:00:00Z")), labels),
     )
 
     @Test fun `a full photo fills every line`() = assertEquals(
@@ -96,7 +96,7 @@ class PhotoInfoTest {
             "Back camera — 24 mm ƒ1.68", "12.5 MP · 4080 × 3072 · 3.0 MB",
             listOf("ISO 51", "24 mm", "0 ev", "ƒ1.68", "1/191 s"), GeoPoint(54.5021, 11.2312),
         ),
-        uk.text(pixel, Instant.parse("2026-10-22T08:00:00Z"), labels),
+        uk.text(pixel, item(1, Instant.parse("2026-10-22T08:00:00Z")), labels),
     )
 
     @Test fun `coordinates use hemispheres and four decimals`() {

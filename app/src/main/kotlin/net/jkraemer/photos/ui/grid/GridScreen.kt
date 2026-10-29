@@ -218,7 +218,7 @@ fun GridScreen(
                     stickyHeader(key = "h-${current.items[entry.firstItemIndex].id.key}", contentType = GridEntry.Header::class) {
                         Box(Modifier.fillMaxWidth().height(1.dp).zIndex(1f).wrapContentHeight(Alignment.Top, unbounded = true)) {
                             HeaderLabel(
-                                labels.header(level, current.items[entry.firstItemIndex].takenAt)!!,
+                                labels.header(level, current.items[entry.firstItemIndex])!!,
                                 if (controlsHeight > 0.dp) Modifier.fadesUnderControls(controlsHeight) else Modifier,
                             )
                         }
@@ -240,7 +240,7 @@ fun GridScreen(
         }
 
         val floating = if (headerVisible || current == null) null else {
-            newestVisible?.let { labels.floating(level, current.items[it].takenAt) }
+            newestVisible?.let { labels.floating(level, current.items[it]) }
         }
         if (floating != null) {
             Box(

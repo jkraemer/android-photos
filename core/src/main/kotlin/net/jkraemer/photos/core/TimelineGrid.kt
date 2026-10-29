@@ -11,8 +11,9 @@ sealed interface GridEntry {
 
 /**
  * The grid's entries for [items] (in timeline order) at [level]. Header
- * levels start each month or year with a [GridEntry.Header], judged in
- * [zone] so a photo taken just after local midnight lands in the new period.
+ * levels start each month or year with a [GridEntry.Header], judged on
+ * each photo's own clock ([zone] when its offset is unknown) so a photo taken just after
+ * local midnight lands in the new period.
  */
 class TimelineGrid(items: List<MediaItem>, level: ZoomLevel, zone: ZoneId) {
     val entries: List<GridEntry>
@@ -20,8 +21,8 @@ class TimelineGrid(items: List<MediaItem>, level: ZoomLevel, zone: ZoneId) {
 
     init {
         val periodOf: ((MediaItem) -> Int)? = when (level.dateContext) {
-            DateContext.MONTH_HEADERS -> { item -> item.takenAt.atZone(zone).let { it.year * 12 + it.monthValue } }
-            DateContext.YEAR_HEADERS -> { item -> item.takenAt.atZone(zone).year }
+            DateContext.MONTH_HEADERS -> { item -> item.capturedAt(zone).let { it.year * 12 + it.monthValue } }
+            DateContext.YEAR_HEADERS -> { item -> item.capturedAt(zone).year }
             DateContext.FLOATING_DAY, DateContext.FLOATING_MONTH -> null
         }
         val result = ArrayList<GridEntry>(items.size + 64)
