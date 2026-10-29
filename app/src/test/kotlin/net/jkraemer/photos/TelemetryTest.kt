@@ -32,6 +32,8 @@ class TelemetryTest {
                 "com.google.mlkit.common.internal.MlKitInitProvider",
                 "androidx.startup.InitializationProvider",
                 "androidx.profileinstaller.ProfileInstallReceiver",
+                // Hands a downloaded original to the share target.
+                "androidx.core.content.FileProvider",
             ),
             declared,
         )

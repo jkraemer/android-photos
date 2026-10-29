@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.MediaMetadata
@@ -26,7 +27,7 @@ class MetadataSourceTest {
     private fun fixture() = javaClass.getResourceAsStream("/exif-pixel.jpg")!!
     private fun exif() = ExifInterface(fixture())
     private val base = MediaMetadata("PXL_1.jpg", "image/jpeg")
-    private val photo = MediaItem(7, Instant.EPOCH, MediaKind.IMAGE, "image/jpeg", 0)
+    private val photo = MediaItem(MediaId.Local(7), Instant.EPOCH, MediaKind.IMAGE, "image/jpeg", 0)
 
     @Test fun `reads camera and exposure from EXIF`() {
         val m = base.withExif(exif(), withLocation = true)
@@ -149,10 +150,10 @@ class MetadataSourceTest {
         assertEquals(MediaMetadata("", "image/jpeg"), baseOf(null, null, null, null, "DCIM/Camera/"))
 
     @Test fun `a video that cannot be opened keeps what MediaStore knows`() {
-        val video = MediaItem(8, Instant.EPOCH, MediaKind.VIDEO, "video/mp4", 0)
+        val video = MediaItem(MediaId.Local(8), Instant.EPOCH, MediaKind.VIDEO, "video/mp4", 0)
         // What the real retriever throws for a file that is gone.
         ShadowMediaMetadataRetriever.addException(
-            DataSource.toDataSource(context, contentUriOf(video)),
+            DataSource.toDataSource(context, localUriOf(video)!!),
             IllegalArgumentException("setDataSource failed"),
         )
         val m = runBlocking { MediaStoreMetadataSource(context.contentResolver, context).read(video, withLocation = false) }

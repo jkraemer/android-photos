@@ -39,11 +39,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -69,6 +69,7 @@ import coil3.request.ImageRequest
 import coil3.request.Options
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
@@ -77,19 +78,26 @@ import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.InfoFormat
 import net.jkraemer.photos.core.InfoText
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.MediaMetadata
 import net.jkraemer.photos.core.neighbourAfterRemoval
 import net.jkraemer.photos.core.panelOpenAfterDrag
+import net.jkraemer.photos.media.LocalMediaSources
+import net.jkraemer.photos.media.MediaSources
+import net.jkraemer.photos.media.MediaThumbnail
 import net.jkraemer.photos.media.MediaThumbnailKeyer
 import net.jkraemer.photos.media.TextRecognizer
-import net.jkraemer.photos.media.contentUriOf
+import net.jkraemer.photos.media.localUriOf
 
 /** What the detail view's buttons do with the item on screen. */
 interface DetailActions {
     fun share(item: MediaItem)
-    fun trash(item: MediaItem)
+
+    /** Moves the item to the trash; null where items cannot be trashed, which hides the button. */
+    val trash: ((MediaItem) -> Unit)?
+
     fun showOnMap(point: GeoPoint)
 
     /** The info panel settled open; the place to ask for the location permission. */
@@ -119,6 +127,12 @@ private const val PANEL_DISTANCE_FRACTION = 0.15f
 private const val PHOTO_SHARE_WITH_PANEL = 0.45f
 private const val PHOTO_SHARE_WITH_PANEL_LANDSCAPE = 0.5f
 
+// Zoomed in past this share of the way to the maximum, a server-only photo loads its full-size image.
+private const val DEEP_ZOOM_FRACTION = 0.5f
+
+/** Saves the open item by its key, which a Bundle can hold. */
+private val MediaIdSaver = Saver<MediaId, String>(save = { it.key }, restore = MediaId::ofKey)
+
 /**
  * One item at a time over the whole timeline, older items to the left.
  * [onClose] gets the item on screen when the view is left, or null when the
@@ -127,16 +141,16 @@ private const val PHOTO_SHARE_WITH_PANEL_LANDSCAPE = 0.5f
 @Composable
 fun DetailScreen(
     items: List<MediaItem>,
-    initialId: Long,
+    initialId: MediaId,
     labels: DateLabels,
-    onClose: (lastViewedId: Long?) -> Unit,
+    onClose: (lastViewedId: MediaId?) -> Unit,
     actions: DetailActions,
     info: InfoSource,
     text: TextRecognizer,
     locationGranted: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var currentId by rememberSaveable { mutableLongStateOf(initialId) }
+    var currentId by rememberSaveable(stateSaver = MediaIdSaver) { mutableStateOf(initialId) }
     val pagerState = rememberPagerState(initialPage = items.indexOfFirst { it.id == initialId }.coerceAtLeast(0)) {
         items.size
     }
@@ -153,7 +167,7 @@ fun DetailScreen(
     // show is resolved during composition, so the frame that first sees the
     // new list already shows the right item instead of a gap or a stranger.
     val previousItems = remember { arrayOf(items) }
-    val shownId: Long? =
+    val shownId: MediaId? =
         if (items.any { it.id == currentId }) currentId
         else neighbourAfterRemoval(previousItems[0], currentId, items)
     if (items !== previousItems[0] && shownId != null) {
@@ -235,7 +249,7 @@ fun DetailScreen(
         // a read that finishes after a swipe to the next item never shows there.
         val panelShown = panelFraction > 0f
         val format = remember(labels) { InfoFormat(labels.locale) }
-        val read by produceState<Pair<Long, InfoText>?>(null, current.id, locationGranted, panelShown) {
+        val read by produceState<Pair<MediaId, InfoText>?>(null, current.id, locationGranted, panelShown) {
             if (panelShown) value = current.id to format.text(info.metadata(current, locationGranted), current.takenAt, labels)
         }
         val shownInfo = read?.takeIf { it.first == current.id }?.second
@@ -249,7 +263,7 @@ fun DetailScreen(
         // item stays on screen with the panel out: paging away or closing the
         // panel drops it, which cancels a run still going.
         var textRequested by remember(current.id, panelShown) { mutableStateOf(false) }
-        val recognised by produceState<Pair<Long, TextRecognition>?>(null, current.id, textRequested) {
+        val recognised by produceState<Pair<MediaId, TextRecognition>?>(null, current.id, textRequested) {
             if (textRequested) {
                 value = current.id to TextRecognition.Running
                 value = current.id to try {
@@ -270,7 +284,7 @@ fun DetailScreen(
         val pagerPane: @Composable (Modifier) -> Unit = { paneModifier ->
             HorizontalPager(
                 state = pagerState,
-                key = { latestItems[it].id },
+                key = { latestItems[it].id.key },
                 userScrollEnabled = !zoomed,
                 beyondViewportPageCount = 1,
                 modifier = paneModifier
@@ -379,8 +393,10 @@ fun DetailScreen(
                 IconButton(onClick = { actions.share(current) }) {
                     Icon(Icons.Filled.Share, contentDescription = "Share", tint = Color.White)
                 }
-                IconButton(onClick = { actions.trash(current) }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White)
+                actions.trash?.let { trash ->
+                    IconButton(onClick = { trash(current) }) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = Color.White)
+                    }
                 }
             }
             // The panel takes the film strip's place while it is out.
@@ -401,8 +417,17 @@ fun DetailScreen(
 @Composable
 private fun PhotoPage(item: MediaItem, isCurrent: Boolean, onTap: () -> Unit, onZoomChange: (Boolean) -> Unit) {
     val zoomState = rememberZoomableImageState(rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 8f)))
+    // The server's preview is screen-sized; zoomed in far, a server-only
+    // photo switches to the full-size image and keeps it from then on.
+    var fullSize by remember(item.id) { mutableStateOf(false) }
+    if (localUriOf(item) == null) {
+        LaunchedEffect(zoomState, item.id) {
+            snapshotFlow { (zoomState.zoomableState.zoomFraction ?: 0f) > DEEP_ZOOM_FRACTION }.first { it }
+            fullSize = true
+        }
+    }
     ZoomableAsyncImage(
-        model = photoRequest(LocalContext.current, item, LocalDensity.current),
+        model = photoRequest(LocalContext.current, LocalMediaSources.current, item, LocalDensity.current, fullSize),
         contentDescription = null,
         state = zoomState,
         onClick = { onTap() },
@@ -421,15 +446,32 @@ private fun PhotoPage(item: MediaItem, isCurrent: Boolean, onTap: () -> Unit, on
 }
 
 /**
- * The full-size image of [item], showing the film strip's thumbnail from the
- * memory cache until it loads: scrubbing the strip passes photos faster than
- * they decode, and the view would otherwise stay black.
+ * The image of [item] (the full-size file on the phone, else the server's
+ * preview, or its full-size image when [fullSize]), showing a smaller image
+ * from the memory cache until it loads: the film strip's thumbnail, as
+ * scrubbing the strip passes photos faster than they decode and the view
+ * would otherwise stay black; for the full-size image the preview on screen.
  */
-internal fun photoRequest(context: Context, item: MediaItem, density: Density): ImageRequest =
-    ImageRequest.Builder(context)
-        .data(contentUriOf(item))
-        .placeholderMemoryCacheKey(MediaThumbnailKeyer().key(stripThumbnail(item, density), Options(context)))
+internal fun photoRequest(
+    context: Context,
+    sources: MediaSources,
+    item: MediaItem,
+    density: Density,
+    fullSize: Boolean = false,
+): ImageRequest {
+    val placeholder = if (fullSize) sources.photo(item, fullSize = false) else stripThumbnail(sources, item, density)
+    return ImageRequest.Builder(context)
+        .data(sources.photo(item, fullSize))
+        .placeholderMemoryCacheKey(memoryCacheKey(placeholder, Options(context)))
         .build()
+}
+
+/** Coil's memory cache key of an image model: a server image is cached under its URL. */
+private fun memoryCacheKey(model: Any?, options: Options): String? = when (model) {
+    null -> null
+    is MediaThumbnail -> MediaThumbnailKeyer().key(model, options)
+    else -> model.toString()
+}
 
 /** Shows or hides the status and navigation bars along with the view's own UI. */
 @Composable

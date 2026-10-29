@@ -1,3 +1,4 @@
+.envrc
 .gradle/
 build/
 local.properties

@@ -34,11 +34,11 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import net.jkraemer.photos.core.MediaItem
-import net.jkraemer.photos.media.MediaThumbnail
-import net.jkraemer.photos.media.contentUriOf
+import net.jkraemer.photos.media.LocalMediaSources
 import net.jkraemer.photos.media.thumbnailSizePx
 
 /**
@@ -50,6 +50,9 @@ import net.jkraemer.photos.media.thumbnailSizePx
 @Composable
 fun VideoPage(item: MediaItem, isCurrentPage: Boolean, uiVisible: Boolean, onUiVisibleChange: (Boolean) -> Unit) {
     var playing by remember(item.id) { mutableStateOf(false) }
+    val sources = LocalMediaSources.current
+    // Null for a server-only video without a server: the poster area stays, Play is off.
+    val video = sources.video(item)
     LaunchedEffect(isCurrentPage) {
         if (!isCurrentPage) playing = false
     }
@@ -69,10 +72,11 @@ fun VideoPage(item: MediaItem, isCurrentPage: Boolean, uiVisible: Boolean, onUiV
             .clickable(interactionSource = null, indication = null) { onUiVisibleChange(!uiVisible) }
             .testTag("video-page"),
     ) {
-        if (playing) {
+        if (playing && video != null) {
             val context = LocalContext.current
             val player = remember {
                 ExoPlayer.Builder(context)
+                    .apply { sources.videoData(item)?.let { setMediaSourceFactory(DefaultMediaSourceFactory(it)) } }
                     // Takes audio focus, so a video pauses music instead of playing over it.
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -83,7 +87,7 @@ fun VideoPage(item: MediaItem, isCurrentPage: Boolean, uiVisible: Boolean, onUiV
                     )
                     .build()
                     .apply {
-                        setMediaItem(PlayerMediaItem.fromUri(contentUriOf(item)))
+                        setMediaItem(PlayerMediaItem.fromUri(video))
                         volume = 1f
                         prepare()
                         play()
@@ -114,13 +118,14 @@ fun VideoPage(item: MediaItem, isCurrentPage: Boolean, uiVisible: Boolean, onUiV
         } else {
             val posterPx = with(LocalDensity.current) { maxOf(maxWidth, maxHeight).roundToPx() }
             AsyncImage(
-                model = MediaThumbnail(contentUriOf(item), thumbnailSizePx(posterPx)),
+                model = sources.thumbnail(item, thumbnailSizePx(posterPx)),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
             FilledIconButton(
                 onClick = { playing = true },
+                enabled = video != null,
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = 0.5f)),
                 modifier = Modifier.align(Alignment.Center).size(72.dp).testTag("play"),
             ) {

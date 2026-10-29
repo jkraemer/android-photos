@@ -10,6 +10,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
+import net.jkraemer.photos.core.MediaId
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhotosViewModelTest {
@@ -29,13 +30,13 @@ class PhotosViewModelTest {
 
     @Test fun `close pins to bottom when the newest item was last viewed`() {
         val viewModel = PhotosViewModel(FakeMediaRepository(items))
-        viewModel.open(3)
-        assertEquals(3L, viewModel.openItemId.value)
-        viewModel.close(3)
+        viewModel.open(MediaId.Local(3))
+        assertEquals(MediaId.Local(3), viewModel.openItemId.value)
+        viewModel.close(MediaId.Local(3))
         assertEquals(null, viewModel.openItemId.value)
-        assertEquals(GridAnchor(3, pinnedToBottom = true), viewModel.gridAnchor.value)
-        viewModel.close(2)
-        assertEquals(GridAnchor(2, pinnedToBottom = false), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(MediaId.Local(3), pinnedToBottom = true), viewModel.gridAnchor.value)
+        viewModel.close(MediaId.Local(2))
+        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false), viewModel.gridAnchor.value)
         viewModel.close(null)
         assertEquals(GridAnchor(null, pinnedToBottom = true), viewModel.gridAnchor.value)
     }

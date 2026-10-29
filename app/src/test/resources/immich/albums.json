@@ -1,0 +1,89 @@
+[
+  {
+    "albumName": "Trip 2026",
+    "description": "",
+    "albumThumbnailAssetId": "a79e9c48-839a-4197-a732-848a66052a13",
+    "createdAt": "2026-10-27T03:50:57.949Z",
+    "updatedAt": "2026-10-27T04:04:36.452Z",
+    "id": "bb5f251d-0756-4294-9dda-8e34e4030f88",
+    "albumUsers": [
+      {
+        "user": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "email": "user@example.org",
+          "name": "User",
+          "profileImagePath": "",
+          "avatarColor": "red",
+          "profileChangedAt": "2025-01-16T10:13:07.100842+00:00"
+        },
+        "role": "owner"
+      }
+    ],
+    "shared": false,
+    "hasSharedLink": false,
+    "startDate": "2026-10-12T00:00:00.000Z",
+    "endDate": "2026-10-15T00:00:00.000Z",
+    "assetCount": 14,
+    "isActivityEnabled": true,
+    "order": "desc",
+    "lastModifiedAssetTimestamp": "2026-10-27T04:04:24.343Z"
+  },
+  {
+    "albumName": "Building Site",
+    "description": "",
+    "albumThumbnailAssetId": "9ee808b8-fa7a-4277-bb7d-9f4c33b3d919",
+    "createdAt": "2026-05-18T07:52:56.565Z",
+    "updatedAt": "2026-10-24T02:40:21.254Z",
+    "id": "bd20d687-0d8a-40b2-b356-989f5590c8bf",
+    "albumUsers": [
+      {
+        "user": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "email": "user@example.org",
+          "name": "User",
+          "profileImagePath": "",
+          "avatarColor": "red",
+          "profileChangedAt": "2025-01-16T10:13:07.100842+00:00"
+        },
+        "role": "owner"
+      }
+    ],
+    "shared": false,
+    "hasSharedLink": false,
+    "startDate": "2025-02-04T00:00:00.000Z",
+    "endDate": "2025-09-09T00:00:00.000Z",
+    "assetCount": 126,
+    "isActivityEnabled": true,
+    "order": "desc",
+    "lastModifiedAssetTimestamp": "2026-05-18T07:54:04.315Z"
+  },
+  {
+    "albumName": "Empty Album",
+    "description": "",
+    "albumThumbnailAssetId": null,
+    "createdAt": "2025-03-21T06:34:15.376Z",
+    "updatedAt": "2026-10-24T02:40:21.255Z",
+    "id": "4fd5e0ef-b81b-44b9-bac5-129194ffeca8",
+    "albumUsers": [
+      {
+        "user": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "email": "user@example.org",
+          "name": "User",
+          "profileImagePath": "",
+          "avatarColor": "red",
+          "profileChangedAt": "2025-01-16T10:13:07.100842+00:00"
+        },
+        "role": "owner"
+      }
+    ],
+    "shared": false,
+    "hasSharedLink": false,
+    "startDate": null,
+    "endDate": null,
+    "assetCount": 0,
+    "isActivityEnabled": true,
+    "order": "desc",
+    "lastModifiedAssetTimestamp": null
+  }
+]

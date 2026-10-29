@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
@@ -21,40 +22,66 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
+import coil3.disk.DiskCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import java.io.IOException
 import java.time.ZoneId
+import kotlinx.coroutines.Job
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GeoPoint
+import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.LocationAsk
 import net.jkraemer.photos.core.MediaAccess
 import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.media.AlbumInfoSource
+import net.jkraemer.photos.media.AlbumTextRecognizer
 import net.jkraemer.photos.media.GeocoderPlaceNames
+import net.jkraemer.photos.media.LocalMediaSources
+import net.jkraemer.photos.media.MediaSources
 import net.jkraemer.photos.media.MediaStoreMetadataSource
 import net.jkraemer.photos.media.MediaStoreRepository
 import net.jkraemer.photos.media.MediaThumbnailFetcher
 import net.jkraemer.photos.media.MediaThumbnailKeyer
 import net.jkraemer.photos.media.MlKitTextRecognizer
 import net.jkraemer.photos.media.mapIntent
+import net.jkraemer.photos.media.localUriOf
+import net.jkraemer.photos.media.shareFile
 import net.jkraemer.photos.media.shareIntent
+import net.jkraemer.photos.media.startShare
 import net.jkraemer.photos.media.trashRequest
 import net.jkraemer.photos.ui.PermissionGate
+import net.jkraemer.photos.ui.Section
+import net.jkraemer.photos.ui.SectionSwitch
+import net.jkraemer.photos.ui.albums.AlbumScreen
+import net.jkraemer.photos.ui.albums.AlbumsScreen
+import net.jkraemer.photos.ui.albums.ConnectionForm
+import net.jkraemer.photos.ui.albums.rememberCoverCandidates
 import net.jkraemer.photos.ui.detail.DetailActions
 import net.jkraemer.photos.ui.detail.DetailScreen
 import net.jkraemer.photos.ui.detail.InfoSource
 import net.jkraemer.photos.ui.grid.GridScreen
+import okio.Path.Companion.toOkioPath
 
 /** Composition root: wires the MediaStore repository and the permission gate. */
 class MainActivity : ComponentActivity() {
@@ -82,12 +109,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         refreshAccess()
+        val app = application as PhotosApplication
         setContent {
             setSingletonImageLoaderFactory { context ->
                 ImageLoader.Builder(context)
                     .components {
                         add(MediaThumbnailFetcher.Factory())
                         add(MediaThumbnailKeyer())
+                        add(OkHttpNetworkFetcherFactory(callFactory = { app.http }))
+                    }
+                    // Only server images reach the disk cache; MediaStore files are already on the phone.
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(context.cacheDir.resolve("image_cache").toOkioPath())
+                            .maxSizeBytes(PhotosApplication.IMAGE_CACHE_BYTES)
+                            .build()
                     }
                     .build()
             }
@@ -101,29 +137,135 @@ class MainActivity : ComponentActivity() {
                     ) {
                         // Created only once access is granted, so the first
                         // query already sees the whole camera roll. The
-                        // ViewModel outlives this activity, so it gets the
-                        // application's resolver: the activity's one holds
+                        // ViewModels outlive this activity, so they get the
+                        // application's objects: the activity's resolver holds
                         // the activity and would leak it on every rotation.
                         val viewModel: PhotosViewModel = viewModel(
                             factory = viewModelFactory {
                                 initializer { PhotosViewModel(MediaStoreRepository(this[APPLICATION_KEY]!!.contentResolver)) }
                             },
                         )
-                        PhotosScreen(viewModel)
+                        val albumsViewModel: AlbumsViewModel = viewModel(
+                            factory = viewModelFactory {
+                                initializer {
+                                    val application = this[APPLICATION_KEY] as PhotosApplication
+                                    AlbumsViewModel(application.albumRepository, application.connectionStore, application.connection)
+                                }
+                            },
+                        )
+                        val connection by albumsViewModel.connection.collectAsStateWithLifecycle()
+                        val sources = remember(connection != null) { app.mediaSources(connection) }
+                        CompositionLocalProvider(LocalMediaSources provides sources) { Sections(viewModel, albumsViewModel) }
                     }
                 }
             }
         }
     }
 
+    /**
+     * The Library and the Albums, switched by the pill at the bottom left.
+     * Albums without a connection is the connection form, which the album
+     * list's menu also opens ([editingServer]). Both sections stay composed
+     * while hidden, so each comes back where it was left.
+     */
     @Composable
-    private fun PhotosScreen(viewModel: PhotosViewModel) {
+    private fun Sections(photos: PhotosViewModel, albums: AlbumsViewModel) {
+        var section by rememberSaveable { mutableStateOf(Section.LIBRARY) }
+        var editingServer by rememberSaveable { mutableStateOf(false) }
+        val connection by albums.connection.collectAsStateWithLifecycle()
+        val openItemId by photos.openItemId.collectAsStateWithLifecycle()
+        val openAlbumItemId by albums.openAlbumItemId.collectAsStateWithLifecycle()
+        val showsForm = section == Section.ALBUMS && (connection == null || editingServer)
+        fun showLibrary() {
+            section = Section.LIBRARY
+            editingServer = false
+        }
+        BackHandler(enabled = section == Section.ALBUMS) {
+            if (editingServer && connection != null) editingServer = false else showLibrary()
+        }
+        val albumsShown = section == Section.ALBUMS && !showsForm
+        Box(Modifier.fillMaxSize()) {
+            KeptSection(shown = section == Section.LIBRARY) { LibraryScreen(photos) }
+            if (connection != null) {
+                // Each visit shows the stored list and refreshes it from the server.
+                if (albumsShown) LaunchedEffect(connection) { albums.loadAlbums() }
+                KeptSection(shown = albumsShown) {
+                    val list by albums.albums.collectAsStateWithLifecycle()
+                    val openAlbumId by albums.openAlbumId.collectAsStateWithLifecycle()
+                    val openAlbum = list?.firstOrNull { it.id == openAlbumId }
+                    if (openAlbum != null) {
+                        AlbumSection(albums, openAlbum, shown = albumsShown)
+                    } else {
+                        AlbumsScreen(
+                            list,
+                            coverModel = LocalMediaSources.current::albumCover,
+                            onOpen = albums::openAlbum,
+                            onServerSettings = { editingServer = true },
+                        )
+                    }
+                }
+            }
+            if (showsForm) {
+                ConnectionForm(
+                    connection,
+                    onCheck = (application as PhotosApplication).immichClient::check,
+                    onSaved = { saved ->
+                        albums.save(saved)
+                        editingServer = false
+                    },
+                    // Albums is left before the connection and its stored albums go.
+                    onDisconnect = connection?.let {
+                        {
+                            showLibrary()
+                            albums.disconnect()
+                        }
+                    },
+                    onCancel = { if (connection == null) showLibrary() else editingServer = false },
+                )
+            }
+            // Hidden in the form and while a photo is open, which has its own controls.
+            val photoOpen = if (section == Section.LIBRARY) openItemId != null else openAlbumItemId != null
+            if (!showsForm && !photoOpen) {
+                SectionSwitch(
+                    section,
+                    onSelect = { selected -> if (selected == Section.LIBRARY) showLibrary() else section = selected },
+                    Modifier.align(Alignment.BottomStart),
+                )
+            }
+        }
+    }
+
+    /**
+     * [content] while [shown]. Hidden, it stays composed and keeps its state,
+     * a grid its scroll position, but is neither measured nor drawn, takes no
+     * touches and offers no semantics.
+     */
+    @Composable
+    private fun KeptSection(shown: Boolean, content: @Composable () -> Unit) {
+        Box(
+            Modifier
+                .then(if (shown) Modifier else Modifier.clearAndSetSemantics {})
+                .layout { measurable, constraints ->
+                    if (!shown) return@layout layout(0, 0) {}
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                },
+        ) { content() }
+    }
+
+    @Composable
+    private fun rememberDateLabels(): DateLabels {
+        val locale = LocalConfiguration.current.locales[0]
+        return remember(locale) { DateLabels(locale, ZoneId.systemDefault()) }
+    }
+
+    @Composable
+    private fun LibraryScreen(viewModel: PhotosViewModel) {
         val items = viewModel.timeline.collectAsStateWithLifecycle().value ?: return
         val level by viewModel.zoomLevel.collectAsStateWithLifecycle()
         val anchor by viewModel.gridAnchor.collectAsStateWithLifecycle()
         val openItemId by viewModel.openItemId.collectAsStateWithLifecycle()
-        val locale = LocalConfiguration.current.locales[0]
-        val labels = remember(locale) { DateLabels(locale, ZoneId.systemDefault()) }
+        val labels = rememberDateLabels()
         // The detail view overlays the grid, so the grid keeps its scroll
         // state underneath and only needs the last viewed item as its anchor.
         Box(Modifier.fillMaxSize()) {
@@ -151,16 +293,62 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** [album]'s items in the timeline grid, with the Library's detail view minus trash; see [AlbumScreen] for [shown]. */
+    @Composable
+    private fun AlbumSection(albums: AlbumsViewModel, album: ImmichAlbum, shown: Boolean) {
+        val items by albums.albumItems.collectAsStateWithLifecycle()
+        val level by albums.albumZoomLevel.collectAsStateWithLifecycle()
+        val anchor by albums.albumGridAnchor.collectAsStateWithLifecycle()
+        val openItemId by albums.openAlbumItemId.collectAsStateWithLifecycle()
+        val sources = LocalMediaSources.current
+        val text = remember(sources) { albumTextRecognizer(sources) }
+        AlbumScreen(
+            album,
+            items,
+            level,
+            rememberDateLabels(),
+            anchor,
+            onAnchorChange = albums::anchorAlbumGrid,
+            onLevelChange = albums::setAlbumZoomLevel,
+            openItemId = openItemId,
+            onOpen = albums::openAlbumItem,
+            onCloseItem = albums::closeAlbumItem,
+            actions = detailActions,
+            info = albumInfoSource,
+            text = text,
+            locationGranted = locationGranted,
+            coverCandidates = rememberCoverCandidates(items),
+            onBack = albums::closeAlbum,
+            shown = shown,
+        )
+    }
+
     // A confirmed trash needs no handling here: the MediaStore observer emits
     // the new timeline and the detail view moves on to the neighbour.
     private val confirmTrash = registerForActivityResult(StartIntentSenderForResult()) {}
 
+    /** The share downloading a server-only item's original, if one is. */
+    private var shareJob: Job? = null
+
     private val detailActions = object : DetailActions {
         override fun share(item: MediaItem) {
-            startActivity(shareIntent(item))
+            if (localUriOf(item) != null) {
+                startActivity(shareIntent(item))
+                return
+            }
+            // A server-only item's original is downloaded first, off the main
+            // thread; a share asked for meanwhile is ignored.
+            val app = application as PhotosApplication
+            shareJob = startShare(lifecycleScope, shareJob) {
+                try {
+                    startActivity(shareFile(item, app.immichClient, app.http, this@MainActivity))
+                } catch (_: IOException) {
+                    Toast.makeText(this@MainActivity, "Couldn't download the photo", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
-        override fun trash(item: MediaItem) {
+        override val trash: ((MediaItem) -> Unit)? = { item ->
             confirmTrash.launch(IntentSenderRequest.Builder(trashRequest(contentResolver, item)).build())
         }
 
@@ -210,6 +398,14 @@ class MainActivity : ComponentActivity() {
 
     // Application objects only, as for infoSource.
     private val textRecognizer by lazy { MlKitTextRecognizer(applicationContext.contentResolver) }
+
+    /** The info panel's source in an album: the phone's file where there is one, else the server's details. */
+    private val albumInfoSource by lazy {
+        AlbumInfoSource(infoSource, (application as PhotosApplication).albumRepository::details)
+    }
+
+    /** Reads text in an album's photos; [sources] fetches the previews of server-only ones. */
+    private fun albumTextRecognizer(sources: MediaSources) = AlbumTextRecognizer(textRecognizer, applicationContext, sources)
 
     override fun onResume() {
         super.onResume()

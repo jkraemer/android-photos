@@ -4,14 +4,46 @@ import java.time.Instant
 
 enum class MediaKind { IMAGE, VIDEO }
 
-/** One camera-roll entry; [durationMs] is 0 for images. */
+/** Identifies an item across sources: a MediaStore row on the phone, or an asset on the server. */
+sealed interface MediaId : Comparable<MediaId> {
+    /** Stable text form: lazy-list keys, test tags, saved state. */
+    val key: String
+
+    data class Local(val mediaStoreId: Long) : MediaId {
+        override val key get() = "$mediaStoreId"
+    }
+
+    data class Remote(val assetId: String) : MediaId {
+        override val key get() = assetId
+    }
+
+    /** Local ids sort numerically and before remote ones, which sort by asset id. */
+    override fun compareTo(other: MediaId): Int = when (this) {
+        is Local -> if (other is Local) mediaStoreId.compareTo(other.mediaStoreId) else -1
+        is Remote -> if (other is Remote) assetId.compareTo(other.assetId) else 1
+    }
+
+    companion object {
+        /** Inverse of [key]: asset ids are UUIDs, so only a MediaStore id is all digits. */
+        fun ofKey(key: String): MediaId =
+            if (key.isNotEmpty() && key.all { it in '0'..'9' }) Local(key.toLong()) else Remote(key)
+    }
+}
+
+/** One timeline entry; [durationMs] is 0 for images. */
 data class MediaItem(
-    val id: Long,
+    val id: MediaId,
     val takenAt: Instant,
     val kind: MediaKind,
     val mimeType: String,
     val durationMs: Long,
+    /** MediaStore id of the same file on the phone, for a Remote item that has one. */
+    val localTwin: Long? = null,
 )
+
+/** The MediaStore row to read this item from, or null when only the server has it. */
+val MediaItem.mediaStoreId: Long?
+    get() = (id as? MediaId.Local)?.mediaStoreId ?: localTwin
 
 /**
  * The moment an item was captured. Some videos and copied-in files have no

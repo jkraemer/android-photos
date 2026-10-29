@@ -2,18 +2,34 @@ package net.jkraemer.photos
 
 import java.time.Instant
 import net.jkraemer.photos.core.GeoPoint
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.MediaMetadata
 
 fun item(id: Long, takenAt: Instant, kind: MediaKind = MediaKind.IMAGE, durationMs: Long = 0) =
     MediaItem(
-        id = id,
+        id = MediaId.Local(id),
         takenAt = takenAt,
         kind = kind,
         mimeType = if (kind == MediaKind.VIDEO) "video/mp4" else "image/jpeg",
         durationMs = durationMs,
     )
+
+fun remoteItem(
+    assetId: String,
+    takenAt: Instant,
+    kind: MediaKind = MediaKind.IMAGE,
+    durationMs: Long = 0,
+    localTwin: Long? = null,
+) = MediaItem(
+    id = MediaId.Remote(assetId),
+    takenAt = takenAt,
+    kind = kind,
+    mimeType = if (kind == MediaKind.VIDEO) "video/mp4" else "image/jpeg",
+    durationMs = durationMs,
+    localTwin = localTwin,
+)
 
 /** The values a Pixel 10 Pro wrote into one of its JPEGs. */
 val pixelMetadata = MediaMetadata(

@@ -9,7 +9,7 @@ import net.jkraemer.photos.media.TextRecognizer
  * milliseconds, or throws when [fail] is set.
  */
 class FakeTextRecognizer(
-    private val text: (MediaItem) -> String = { "Text of ${it.id}" },
+    private val text: (MediaItem) -> String = { "Text of ${it.id.key}" },
     private val delayFor: (MediaItem) -> Long = { 0 },
     private val fail: Boolean = false,
 ) : TextRecognizer {

@@ -8,11 +8,13 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <!-- Without it Android strips the location from photos and videos. -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
-    <!-- The app opens no connections itself, but the system geocoder (on
-         GrapheneOS its own server) refuses apps without this permission. -->
+    <!-- The app connects only to the user's own Immich server, if one is set
+         up; the system geocoder (on GrapheneOS its own server) also refuses
+         apps without this permission. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
+        android:name=".PhotosApplication"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -24,6 +26,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Hands an album photo's original, downloaded from the server, to the share target. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="net.jkraemer.photos.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <!-- ML Kit logs usage events through Google DataTransport and uploads
              them to firebaselogging.googleapis.com; there is no opt-out.
              Without its only upload backend (CCT) DataTransport drops the

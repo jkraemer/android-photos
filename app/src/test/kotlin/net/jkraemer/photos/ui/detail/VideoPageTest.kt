@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.click
@@ -21,6 +22,7 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.item
+import net.jkraemer.photos.remoteItem
 import net.jkraemer.photos.useFakeImages
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -35,6 +37,7 @@ import org.robolectric.shadows.ShadowServiceManager
 class VideoPageTest {
     @get:Rule val compose = createComposeRule()
     private val video = item(5, Instant.parse("2026-10-22T12:00:00Z"), MediaKind.VIDEO, durationMs = 65_000)
+    private var shown by mutableStateOf(video)
     private var isCurrent by mutableStateOf(true)
     private var uiVisible by mutableStateOf(true)
     private val lifecycle = TestLifecycleOwner(Lifecycle.State.RESUMED)
@@ -43,12 +46,18 @@ class VideoPageTest {
         registerMediaMetricsService()
         useFakeImages()
         compose.setContent {
-            CompositionLocalProvider(LocalLifecycleOwner provides lifecycle) { VideoPage(video, isCurrent, uiVisible, onUiVisibleChange = { uiVisible = it }) }
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycle) { VideoPage(shown, isCurrent, uiVisible, onUiVisibleChange = { uiVisible = it }) }
         }
     }
 
     @Test fun `video shows poster and play button`() {
         compose.onNodeWithTag("play").assertIsDisplayed()
+        compose.onNodeWithTag("video-player").assertDoesNotExist()
+    }
+
+    @Test fun `a server-only video cannot play without a server`() {
+        shown = remoteItem("abc", Instant.parse("2026-10-22T12:00:00Z"), MediaKind.VIDEO, durationMs = 65_000)
+        compose.onNodeWithTag("play").assertIsNotEnabled()
         compose.onNodeWithTag("video-player").assertDoesNotExist()
     }
 

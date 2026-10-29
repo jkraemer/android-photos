@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.captureInstant
@@ -29,28 +30,32 @@ interface MediaRepository {
     fun timeline(): Flow<List<MediaItem>>
 }
 
+/**
+ * Emits once per burst of MediaStore changes: one saved photo fires several
+ * notifications, so a quiet period of 300 ms closes the burst.
+ */
+@OptIn(FlowPreview::class)
+fun ContentResolver.mediaStoreChanges(): Flow<Unit> = callbackFlow {
+    val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            trySend(Unit)
+        }
+    }
+    registerContentObserver(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), true, observer)
+    awaitClose { unregisterContentObserver(observer) }
+}.debounce(300)
+
 class MediaStoreRepository(private val resolver: ContentResolver) : MediaRepository {
     private val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
-    @OptIn(FlowPreview::class)
     override fun timeline(): Flow<List<MediaItem>> =
         // The first query runs at once (launch shows the newest photos without
         // delay); later ones wait out the burst of notifications one saved
         // photo fires.
-        merge(flowOf(Unit), changes().debounce(300))
+        merge(flowOf(Unit), resolver.mediaStoreChanges())
             .conflate()
             .map { query() }
             .flowOn(Dispatchers.IO)
-
-    private fun changes(): Flow<Unit> = callbackFlow {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                trySend(Unit)
-            }
-        }
-        resolver.registerContentObserver(collection, true, observer)
-        awaitClose { resolver.unregisterContentObserver(observer) }
-    }
 
     // Without QUERY_ARG_MATCH_PENDING/TRASHED, MediaStore leaves pending and
     // trashed rows out by itself.
@@ -88,7 +93,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) : MediaReposit
             while (cursor.moveToNext()) {
                 items.add(
                     MediaItem(
-                        id = cursor.getLong(id),
+                        id = MediaId.Local(cursor.getLong(id)),
                         takenAt = captureInstant(
                             if (cursor.isNull(taken)) null else cursor.getLong(taken),
                             cursor.getLong(modified),
