@@ -1,6 +1,7 @@
 package net.jkraemer.photos
 
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -11,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import net.jkraemer.photos.core.MediaId
+import net.jkraemer.photos.media.MediaRepository
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhotosViewModelTest {
@@ -43,4 +45,27 @@ class PhotosViewModelTest {
 
     @Test fun `launches at LARGE`() =
         assertEquals(net.jkraemer.photos.core.ZoomLevel.LARGE, PhotosViewModel(FakeMediaRepository(items)).zoomLevel.value)
+
+    @Test fun `refresh asks the repository once while one runs`() {
+        val repository = object : MediaRepository {
+            var asked = 0
+            var running = CompletableDeferred<Unit>()
+
+            override fun timeline() = FakeMediaRepository(items).timeline()
+
+            override suspend fun refresh() {
+                asked++
+                running.await()
+            }
+        }
+        val viewModel = PhotosViewModel(repository)
+        viewModel.refresh()
+        viewModel.refresh()
+        assertEquals(1, repository.asked)
+
+        repository.running.complete(Unit)
+        repository.running = CompletableDeferred()
+        viewModel.refresh()
+        assertEquals(2, repository.asked)
+    }
 }

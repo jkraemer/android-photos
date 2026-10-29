@@ -1,0 +1,168 @@
+package net.jkraemer.photos.media
+
+import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import net.jkraemer.photos.FakeMediaRepository
+import net.jkraemer.photos.core.LocalFile
+import net.jkraemer.photos.core.MediaId
+import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.Presence
+import net.jkraemer.photos.immich.FakeLocalFiles
+import net.jkraemer.photos.immich.ImmichClient
+import net.jkraemer.photos.immich.ImmichConnection
+import net.jkraemer.photos.immich.LocalFiles
+import net.jkraemer.photos.immich.TimelineRepository
+import net.jkraemer.photos.item
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class LibraryRepositoryTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val server = MockWebServer()
+    private lateinit var timelines: TimelineRepository
+
+    private val t1 = Instant.parse("2026-10-15T13:14:22Z")
+    private val t2 = Instant.parse("2026-10-16T08:00:00Z")
+    private val t3 = Instant.parse("2026-10-17T09:30:00Z")
+    private val shot = item(1, t1)
+    private val unsynced = item(2, t3)
+    private val cameraRoll = FakeMediaRepository(listOf(shot, unsynced))
+    private val phoneFiles = FakeLocalFiles(
+        listOf(
+            LocalFile(1, "PXL_1.jpg", 10, t1, inCameraRoll = true),
+            LocalFile(2, "PXL_2.jpg", 20, t3, inCameraRoll = true),
+        ),
+    )
+    private val offsetsAsked = mutableListOf<Long>()
+    private val pixelOffset = ZoneOffset.ofHours(8)
+
+    @Before fun start() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = answer(request)
+        }
+        server.start()
+        val connection = ImmichConnection(server.url("/").toString().trimEnd('/'), "test-key")
+        timelines = TimelineRepository(ImmichClient(OkHttpClient(), { connection }), File(tmp.root, "timeline"), { true })
+    }
+
+    @After fun stop() {
+        runCatching { server.shutdown() }
+    }
+
+    /** The server holds "a", the phone's PXL_1.jpg, and "b", a photo only it has. */
+    private fun answer(request: RecordedRequest): MockResponse {
+        val path = request.path!!
+        val date = "Thu, 29 Oct 2026 10:00:00 GMT"
+        return when {
+            path.startsWith("/api/timeline/buckets?") -> MockResponse().setHeader("Date", date).setHeader("ETag", "\"o1\"")
+                .setBody(JSONArray().put(JSONObject().put("timeBucket", "2026-10-01").put("count", 2)).toString())
+            path.startsWith("/api/timeline/bucket?") -> MockResponse().setHeader("Date", date).setHeader("ETag", "\"m10\"")
+                .setBody(
+                    JSONObject()
+                        .put("id", JSONArray(listOf("a", "b")))
+                        .put("fileCreatedAt", JSONArray(listOf("2026-10-15T13:14:22", "2026-10-16T08:00:00")))
+                        .put("isImage", JSONArray(listOf(true, true)))
+                        .put("duration", JSONArray(listOf(JSONObject.NULL, JSONObject.NULL)))
+                        .toString(),
+                )
+            path == "/api/stacks" -> MockResponse().setBody("[]")
+            path == "/api/search/metadata" -> {
+                val filter = JSONObject(request.body.readUtf8()).getJSONObject("filter")
+                val asksForPhoto1 = filter.optJSONObject("originalFileName")?.optJSONArray("in")?.toString()?.contains("PXL_1.jpg") == true
+                val items = if (asksForPhoto1) {
+                    """{"id":"a","originalFileName":"PXL_1.jpg","originalMimeType":"image/jpeg","fileCreatedAt":"2026-10-15T13:14:22Z",
+                       "localDateTime":"2026-10-15T14:14:22Z","updatedAt":"2026-10-28T10:03:57.626Z","isTrashed":false,
+                       "visibility":"timeline","exifInfo":{"fileSizeInByte":10}}"""
+                } else {
+                    ""
+                }
+                MockResponse().setBody("""{"assets":{"items":[$items],"nextCursor":null}}""")
+            }
+            else -> MockResponse().setResponseCode(404)
+        }
+    }
+
+    private fun library(local: LocalFiles = phoneFiles) = LibraryRepository(
+        cameraRoll = cameraRoll,
+        server = timelines,
+        local = local,
+        offsets = { id, _ ->
+            synchronized(offsetsAsked) { offsetsAsked += id }
+            pixelOffset
+        },
+        zone = { ZoneOffset.UTC },
+    )
+
+    /** Collects [library]'s timeline while [block] runs; [block] waits on what it has shown last. */
+    private fun watching(library: LibraryRepository, block: suspend (MutableStateFlow<List<MediaItem>?>) -> Unit) = runBlocking {
+        val shown = MutableStateFlow<List<MediaItem>?>(null)
+        val collecting = launch { library.timeline().collect { shown.value = it } }
+        try {
+            withTimeout(5_000) { block(shown) }
+        } finally {
+            collecting.cancel()
+        }
+    }
+
+    @Test fun `before the first load the library is the camera roll as is`() {
+        // Phone files that never arrive: the camera roll must not wait for them.
+        val silent = object : LocalFiles {
+            override suspend fun named(names: Collection<String>): List<LocalFile> = awaitCancellation()
+            override suspend fun all(): List<LocalFile> = awaitCancellation()
+            override fun changes() = flowOf(Unit)
+        }
+        watching(library(silent)) { shown ->
+            val items = shown.first { it != null }!!
+            assertEquals(listOf(shot, unsynced), items)
+            assertEquals(listOf(null, null), items.map { it.presence })
+        }
+    }
+
+    @Test fun `after a refresh server photos join and twins show once`() {
+        val library = library()
+        watching(library) { shown ->
+            library.refresh()
+            val items = shown.first { it.orEmpty().size == 3 }!!
+            assertEquals(listOf(MediaId.Local(1), MediaId.Remote("b"), MediaId.Local(2)), items.map { it.id })
+            assertEquals(
+                listOf(Presence.PHONE_AND_SERVER, Presence.SERVER_ONLY, Presence.PHONE_ONLY),
+                items.map { it.presence },
+            )
+            // Only the photo the server does not know is read for its offset.
+            assertEquals(pixelOffset, items.last().utcOffset)
+            assertEquals(setOf(2L), synchronized(offsetsAsked) { offsetsAsked.toSet() })
+        }
+    }
+
+    @Test fun `a new camera-roll photo shows at once, before any refresh`() {
+        watching(library()) { shown ->
+            shown.first { it != null }
+            val video = item(3, t3.plusSeconds(60), MediaKind.VIDEO)
+            cameraRoll.set(listOf(shot, unsynced, video))
+            assertEquals(listOf(shot, unsynced, video), shown.first { it.orEmpty().size == 3 })
+        }
+    }
+}

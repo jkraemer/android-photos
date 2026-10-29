@@ -1,0 +1,73 @@
+package net.jkraemer.photos.media
+
+import java.time.ZoneId
+import java.time.ZoneOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.withContext
+import net.jkraemer.photos.core.LocalFile
+import net.jkraemer.photos.core.MediaId
+import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.ServerTimeline
+import net.jkraemer.photos.core.libraryItems
+import net.jkraemer.photos.immich.LocalFiles
+import net.jkraemer.photos.immich.TimelineRepository
+
+/**
+ * The Library: the camera roll merged with the server's stored timeline. The camera roll shows as it
+ * is until the server's timeline and the phone's files are both in hand; the merged list follows.
+ * [offsets] gives a phone-only photo's capture offset (EXIF, blocking IO); [zone] is the phone's zone.
+ */
+class LibraryRepository(
+    private val cameraRoll: MediaRepository,
+    private val server: TimelineRepository,
+    private val local: LocalFiles,
+    private val offsets: (Long, MediaKind) -> ZoneOffset?,
+    private val zone: () -> ZoneId,
+) : MediaRepository {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun timeline(): Flow<List<MediaItem>> =
+        // Phone files start as null, so the camera roll does not wait for their query.
+        combine(cameraRoll.timeline(), server.timeline, phoneFiles().onStart { emit(null) }, ::Triple)
+            .mapLatest { (roll, timeline, files) ->
+                if (timeline == null || files == null) roll else merged(roll, timeline, files)
+            }
+            .flowOn(Dispatchers.Default)
+
+    /** Reads the stored server timeline, then asks the server what changed. */
+    override suspend fun refresh() {
+        server.load()
+        server.refresh(local.all().map { it.displayName }.toSet())
+    }
+
+    /** Every image and video on the phone, read again after each MediaStore change. */
+    private fun phoneFiles(): Flow<List<LocalFile>?> =
+        merge(flowOf(Unit), local.changes()).conflate().map { local.all() }
+
+    /**
+     * Merges twice when a photo needs its offset: the first pass names the phone-only photos without
+     * reading any file, so EXIF is read on IO for those alone, and the second pass dates them by it.
+     */
+    private suspend fun merged(roll: List<MediaItem>, timeline: ServerTimeline, files: List<LocalFile>): List<MediaItem> {
+        val zone = zone()
+        val phoneOnly = mutableListOf<Long>()
+        val withoutOffsets = libraryItems(roll, timeline, files, { phoneOnly += it; null }, zone)
+        if (phoneOnly.isEmpty()) return withoutOffsets
+        val kinds = roll.associate { (it.id as MediaId.Local).mediaStoreId to it.kind }
+        val read = withContext(Dispatchers.IO) {
+            phoneOnly.mapNotNull { id -> offsets(id, kinds.getValue(id))?.let { id to it } }.toMap()
+        }
+        if (read.isEmpty()) return withoutOffsets
+        return libraryItems(roll, timeline, files, read::get, zone)
+    }
+}

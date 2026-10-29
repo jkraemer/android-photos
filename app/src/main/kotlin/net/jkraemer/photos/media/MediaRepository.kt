@@ -25,10 +25,13 @@ import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.captureInstant
 import net.jkraemer.photos.core.inTimelineOrder
 
-/** The camera roll as a live timeline. */
+/** A live timeline of photos and videos. */
 interface MediaRepository {
     /** Emits the full timeline once on collection and again after every change. */
     fun timeline(): Flow<List<MediaItem>>
+
+    /** Brings in what changed outside MediaStore (the server's timeline); MediaStore changes arrive by themselves. */
+    suspend fun refresh() {}
 }
 
 /**

@@ -2,11 +2,13 @@ package net.jkraemer.photos
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.ZoomLevel
@@ -19,7 +21,7 @@ import net.jkraemer.photos.media.MediaRepository
 data class GridAnchor(val itemId: MediaId?, val pinnedToBottom: Boolean)
 
 /** Screen state that has to survive rotation. */
-class PhotosViewModel(repository: MediaRepository) : ViewModel() {
+class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
     /** The camera roll in timeline order; null until the first query returns. */
     val timeline: StateFlow<List<MediaItem>?> =
         repository.timeline().stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -51,5 +53,13 @@ class PhotosViewModel(repository: MediaRepository) : ViewModel() {
     /** The grid reports its scroll position here as the user scrolls. */
     fun anchorGrid(anchor: GridAnchor) {
         _gridAnchor.value = anchor
+    }
+
+    private var refreshing: Job? = null
+
+    /** Asks the repository to bring in what changed; ignored while a refresh runs. */
+    fun refresh() {
+        if (refreshing?.isActive == true) return
+        refreshing = viewModelScope.launch { repository.refresh() }
     }
 }
