@@ -7,13 +7,15 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import net.jkraemer.photos.core.LocalFile
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
@@ -50,13 +52,20 @@ class LibraryRepository(
         server.refresh(local.all().map { it.displayName }.toSet())
     }
 
-    /** Every image and video on the phone, read again after each MediaStore change. */
+    /**
+     * Every image and video on the phone, read again after each MediaStore change; null while there is
+     * no server timeline to merge them with.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun phoneFiles(): Flow<List<LocalFile>?> =
-        merge(flowOf(Unit), local.changes()).conflate().map { local.all() }
+        server.timeline.map { it != null }.distinctUntilChanged().flatMapLatest { merging ->
+            if (merging) merge(flowOf(Unit), local.changes()).conflate().map { local.all() } else flowOf(null)
+        }
 
     /**
      * Merges twice when a photo needs its offset: the first pass names the phone-only photos without
      * reading any file, so EXIF is read on IO for those alone, and the second pass dates them by it.
+     * A newer camera roll cancels the reads, a slow file included, so it does not wait for them.
      */
     private suspend fun merged(roll: List<MediaItem>, timeline: ServerTimeline, files: List<LocalFile>): List<MediaItem> {
         val zone = zone()
@@ -64,9 +73,9 @@ class LibraryRepository(
         val withoutOffsets = libraryItems(roll, timeline, files, { phoneOnly += it; null }, zone)
         if (phoneOnly.isEmpty()) return withoutOffsets
         val kinds = roll.associate { (it.id as MediaId.Local).mediaStoreId to it.kind }
-        val read = withContext(Dispatchers.IO) {
-            phoneOnly.mapNotNull { id -> offsets(id, kinds.getValue(id))?.let { id to it } }.toMap()
-        }
+        val read = phoneOnly.mapNotNull { id ->
+            runInterruptible(Dispatchers.IO) { offsets(id, kinds.getValue(id)) }?.let { id to it }
+        }.toMap()
         if (read.isEmpty()) return withoutOffsets
         return libraryItems(roll, timeline, files, read::get, zone)
     }

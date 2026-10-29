@@ -3,12 +3,16 @@ package net.jkraemer.photos.media
 import java.io.File
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import net.jkraemer.photos.FakeMediaRepository
 import net.jkraemer.photos.core.LocalFile
@@ -31,6 +35,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -105,16 +110,19 @@ class LibraryRepositoryTest {
         }
     }
 
-    private fun library(local: LocalFiles = phoneFiles) = LibraryRepository(
+    private fun library(local: LocalFiles = phoneFiles, offsetOf: (Long) -> ZoneOffset? = { pixelOffset }) = LibraryRepository(
         cameraRoll = cameraRoll,
         server = timelines,
         local = local,
         offsets = { id, _ ->
             synchronized(offsetsAsked) { offsetsAsked += id }
-            pixelOffset
+            offsetOf(id)
         },
         zone = { ZoneOffset.UTC },
     )
+
+    private suspend fun CountDownLatch.awaitBriefly() =
+        assertTrue(withContext(Dispatchers.IO) { await(5, TimeUnit.SECONDS) })
 
     /** Collects [library]'s timeline while [block] runs; [block] waits on what it has shown last. */
     private fun watching(library: LibraryRepository, block: suspend (MutableStateFlow<List<MediaItem>?>) -> Unit) = runBlocking {
@@ -163,6 +171,53 @@ class LibraryRepositoryTest {
             val video = item(3, t3.plusSeconds(60), MediaKind.VIDEO)
             cameraRoll.set(listOf(shot, unsynced, video))
             assertEquals(listOf(shot, unsynced, video), shown.first { it.orEmpty().size == 3 })
+        }
+    }
+
+    @Test fun `the phone's files are not read while there is no server timeline`() {
+        watching(library()) { shown ->
+            shown.first { it != null }
+            phoneFiles.changed.emit(Unit)
+            cameraRoll.set(listOf(shot))
+            shown.first { it == listOf(shot) }
+            assertEquals(0, phoneFiles.listed)
+        }
+    }
+
+    @Test fun `a new camera-roll photo does not wait for a slow offset read`() {
+        val later = item(4, t3.plusSeconds(10))
+        phoneFiles.files += LocalFile(4, "PXL_4.jpg", 40, later.takenAt, inCameraRoll = true)
+        cameraRoll.set(listOf(shot, unsynced, later))
+        val reading = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        // Photo 2's file hangs until released, as a slow one would.
+        val library = library { id ->
+            if (id == 2L) {
+                reading.countDown()
+                try {
+                    release.await(5, TimeUnit.SECONDS)
+                } catch (e: InterruptedException) {
+                    interrupted.countDown()
+                    throw e
+                }
+            }
+            pixelOffset
+        }
+        watching(library) { shown ->
+            library.refresh()
+            reading.awaitBriefly()
+
+            val video = item(5, t3.plusSeconds(60), MediaKind.VIDEO)
+            cameraRoll.set(listOf(shot, unsynced, later, video))
+            interrupted.awaitBriefly()
+            // The cancelled pass stops at the slow file: photo 4 is not read for it.
+            assertEquals(listOf(2L), synchronized(offsetsAsked) { offsetsAsked.toList() })
+
+            release.countDown()
+            val items = shown.first { it.orEmpty().any { item -> item.id == video.id } }!!
+            assertEquals(MediaId.Remote("b"), items[1].id)
+            assertEquals(listOf(2L, 2L, 4L, 5L), synchronized(offsetsAsked) { offsetsAsked.toList() })
         }
     }
 }

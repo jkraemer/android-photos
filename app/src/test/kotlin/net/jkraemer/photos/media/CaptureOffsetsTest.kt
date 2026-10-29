@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
+import java.io.FileNotFoundException
 import java.time.ZoneOffset
 import net.jkraemer.photos.core.MediaKind
 import org.junit.Assert.assertEquals
@@ -16,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 class CaptureOffsetsTest {
@@ -24,19 +26,22 @@ class CaptureOffsetsTest {
     private val offsets = ExifCaptureOffsets(resolver)
     private var opened = 0
 
-    /** A Pixel JPEG whose EXIF says it was taken at UTC+8. */
-    private fun photoAt(uri: Uri) {
+    /** A Pixel JPEG whose EXIF says it was taken at [offset] (UTC+8 by default); the first [failures] opens fail. */
+    private fun photoAt(uri: Uri, offset: String = "+08:00", failures: Int = 0) {
         val file = File(tmp.root, "PXL_${ContentUris.parseId(uri)}.jpg")
         javaClass.getResourceAsStream("/exif-pixel.jpg")!!.use { input -> file.outputStream().use { input.copyTo(it) } }
         ExifInterface(file).apply {
-            setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, "+08:00")
+            setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offset)
             saveAttributes()
         }
         shadowOf(resolver).registerInputStreamSupplier(uri) {
             opened++
+            if (opened <= failures) throw FileNotFoundException("$uri is gone")
             file.inputStream()
         }
     }
+
+    private fun logged() = ShadowLog.getLogsForTag("CaptureOffsets").map { it.msg }
 
     private fun imageUri(id: Long) = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
     private fun videoUri(id: Long) = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
@@ -59,6 +64,18 @@ class CaptureOffsetsTest {
         assertEquals(1, opened)
     }
 
-    @Test fun `a photo that cannot be read has none`() =
-        assertNull(offsets.offsetOf(8, MediaKind.IMAGE))
+    @Test fun `a photo that cannot be opened has none, and is tried again`() {
+        photoAt(imageUri(7), failures = 1)
+        assertNull(offsets.offsetOf(7, MediaKind.IMAGE))
+        assertEquals(listOf("No offset for 7 yet: java.io.FileNotFoundException: ${imageUri(7)} is gone"), logged())
+        assertEquals(ZoneOffset.ofHours(8), offsets.offsetOf(7, MediaKind.IMAGE))
+    }
+
+    @Test fun `a malformed offset is none, and is not read again`() {
+        photoAt(imageUri(7), offset = "eight hours")
+        assertNull(offsets.offsetOf(7, MediaKind.IMAGE))
+        assertNull(offsets.offsetOf(7, MediaKind.IMAGE))
+        assertEquals(1, opened)
+        assertEquals(listOf("Malformed offset \"eight hours\" in 7"), logged())
+    }
 }

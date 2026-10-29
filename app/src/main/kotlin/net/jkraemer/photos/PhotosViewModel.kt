@@ -22,7 +22,7 @@ data class GridAnchor(val itemId: MediaId?, val pinnedToBottom: Boolean)
 
 /** Screen state that has to survive rotation. */
 class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
-    /** The camera roll in timeline order; null until the first query returns. */
+    /** The repository's timeline (the Library), in timeline order; null until its first emission. */
     val timeline: StateFlow<List<MediaItem>?> =
         repository.timeline().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
