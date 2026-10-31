@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -344,6 +345,16 @@ class GridScreenTest {
 
     private fun centreOf(items: List<MediaItem>, id: Long) = rowOf(items, id).let { (tag, column) -> centreIn(tag, column) }
 
+    /**
+     * The layout nodes directly inside the node tagged [tag]. Compose keeps
+     * the children list Kotlin-internal; its JVM accessor is public, and a
+     * Compose upgrade that renames it fails here instead of passing silently.
+     */
+    private fun layoutChildren(tag: String): Int {
+        val node = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().layoutInfo
+        return (node.javaClass.getMethod("getChildrenInfo").invoke(node) as List<*>).size
+    }
+
     @Test fun `SMALL composes one node per row, not per cell`() {
         show(thousand, ZoomLevel.SMALL)
         awaitTag("row-994")
@@ -353,6 +364,72 @@ class GridScreenTest {
             node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("cell-") == true
         }, useUnmergedTree = true).fetchSemanticsNodes()
         assertEquals(0, cells.size)
+        // A drawn row is one layout node, with nothing laid out inside it.
+        assertEquals(0, layoutChildren("row-979"))
+    }
+
+    @Test fun `a cell at MEDIUM has layout nodes inside, which a drawn row does without`() {
+        show(daily(20), ZoomLevel.MEDIUM)
+        assertTrue(layoutChildren("cell-20") > 0)
+    }
+
+    @Test fun `a grid kept composed but out of layout builds its items, and shows them in its first frame`() {
+        var shown by mutableStateOf(false)
+        var items by mutableStateOf(daily(20))
+        compose.setContent {
+            // Like the activity's hidden section: composed, but not measured.
+            Box(Modifier.layout { measurable, constraints ->
+                if (!shown) return@layout layout(0, 0) {}
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            }) {
+                GridScreen(items, ZoomLevel.LARGE, labels, bottom, onAnchorChange = {}, onLevelChange = {}, onOpen = {})
+            }
+        }
+        compose.waitForIdle()
+        items = daily(30)
+        // The entries are built off the main thread, which the test clock does not track; nothing shows while hidden.
+        Thread.sleep(300)
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        shown = true
+        compose.mainClock.advanceTimeByFrame()
+        assertTrue(compose.onAllNodes(hasTestTag("cell-30")).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun `a level change into drawn rows that is not a pinch keeps the top row's items in view`() {
+        var level by mutableStateOf(ZoomLevel.MEDIUM)
+        val items = thousand
+        compose.setContent {
+            GridScreen(items, level, labels, GridAnchor(MediaId.Local(500), pinnedToBottom = false), onAnchorChange = {}, onLevelChange = {}, onOpen = {})
+        }
+        // 500 ends the top row at MEDIUM, which starts with 496.
+        awaitTag("cell-496")
+        compose.waitForIdle()
+        assertEquals(0f, topOf("cell-496"), 1f)
+        level = ZoomLevel.SMALL
+        val (tag, _) = rowOf(items, 496)
+        awaitTag(tag)
+        compose.waitForIdle()
+        assertEquals(0f, topOf(tag), 1f)
+    }
+
+    @Test fun `a level change out of drawn rows that is not a pinch keeps the top row's items in view`() {
+        var level by mutableStateOf(ZoomLevel.SMALL)
+        val items = thousand
+        compose.setContent {
+            GridScreen(items, level, labels, GridAnchor(MediaId.Local(500), pinnedToBottom = false), onAnchorChange = {}, onLevelChange = {}, onOpen = {})
+        }
+        val (tag, _) = rowOf(items, 500)
+        awaitTag(tag)
+        compose.waitForIdle()
+        assertEquals(0f, topOf(tag), 1f)
+        level = ZoomLevel.MEDIUM
+        val first = tag.removePrefix("row-")
+        awaitTag("cell-$first")
+        compose.waitForIdle()
+        compose.onNodeWithTag("cell-$first").assertIsDisplayed()
+        compose.onNodeWithTag("cell-500").assertIsDisplayed()
     }
 
     @Test fun `SMALL opens with the newest row at the bottom`() {

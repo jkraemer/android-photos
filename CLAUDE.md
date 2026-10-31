@@ -80,9 +80,12 @@ produces an unsigned APK.
   semantics nodes (TalkBack opens photos at 3 or 5 columns); taps, pinch
   focus and anchors map positions through `GridRows` and `cellSpans`, which
   split a row exactly like a lazy grid splits its columns. The rows depend on
-  the column count, so a width change rebuilds the model and keeps the top
-  row's items in view. A row enqueues its Coil requests on the main thread
-  when remembered, so memory-cache hits draw in its first frame.
+  the column count, so a width change lays the timeline out in new rows and
+  keeps the top row's items in view. The timeline itself is built outside
+  `BoxWithConstraints`, which a hidden section never measures, so it stays
+  current while hidden. A row enqueues its Coil requests on the main thread
+  when remembered, meant to let memory-cache hits draw in its first frame
+  (not verified on the device yet).
 - **`GridScreen` moves only on a changed `GridAnchor.revealRequest`.** The
   caller echoes reports back, and mid-fling an echo can be older than the
   latest report; its own reports carry the request unchanged, so even a stale

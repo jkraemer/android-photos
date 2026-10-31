@@ -65,3 +65,15 @@ fun cellSpans(widthPx: Int, columns: Int, gapPx: Int): List<CellSpan> {
         CellSpan(left, width).also { left += width + gapPx }
     }
 }
+
+/** Where an image lands in a square cell: its offset from the square's corner and its scaled size. */
+data class SquareCrop(val left: Float, val top: Float, val width: Float, val height: Float)
+
+/**
+ * An image [width] by [height] scaled to fill a square [side] wide and
+ * centred in it, so the square cuts off its overflow on two sides.
+ */
+fun squareCrop(width: Float, height: Float, side: Float): SquareCrop {
+    val scale = maxOf(side / width, side / height)
+    return SquareCrop((side - width * scale) / 2, (side - height * scale) / 2, width * scale, height * scale)
+}

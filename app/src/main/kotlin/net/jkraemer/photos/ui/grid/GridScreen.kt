@@ -33,8 +33,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.RememberObserver
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +44,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -83,7 +86,6 @@ import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import coil3.size.Scale
-import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
@@ -98,10 +100,12 @@ import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.Presence
+import net.jkraemer.photos.core.SquareCrop
 import net.jkraemer.photos.core.TimelineGrid
 import net.jkraemer.photos.core.VisibleCell
 import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.core.cellSpans
+import net.jkraemer.photos.core.squareCrop
 import net.jkraemer.photos.core.formatDuration
 import net.jkraemer.photos.core.newestFullyVisible
 import net.jkraemer.photos.media.LocalMediaSources
@@ -113,21 +117,43 @@ import net.jkraemer.photos.ui.fadesUnderControls
 
 /**
  * The items and grid entries the screen shows, built together so the grid
- * never indexes into a different list. [isFirst] marks the model the screen
- * opens with; [followBottom] says whether the grid should sit at the bottom.
+ * never indexes into a different list. [isFirst] marks the timeline the
+ * screen opens with; [followBottom] says whether the grid should sit at the
+ * bottom. [rows] are built ahead for the width last measured.
  */
-private class GridModel(
+private class GridTimeline(
     val items: List<MediaItem>,
     val level: ZoomLevel,
+    val grid: TimelineGrid,
     val rows: GridRows,
     val isFirst: Boolean,
     val followBottom: Boolean,
 )
 
 /**
+ * A [timeline] in the [rows] the grid lays out at its current width.
+ * [isFirst] and [followBottom] are the timeline's, except when only the width
+ * changed; [kept] is the top row to keep in view when the columns changed.
+ */
+private class GridModel(
+    val timeline: GridTimeline,
+    val rows: GridRows,
+    val isFirst: Boolean,
+    val followBottom: Boolean,
+    val kept: KeptPosition?,
+) {
+    val items: List<MediaItem> get() = timeline.items
+    val level: ZoomLevel get() = timeline.level
+}
+
+/** The model the grid last showed, for laying out the next one. */
+private class ShownModel(var model: GridModel? = null)
+
+/**
  * An item and its row's offset in the viewport, to restore when the lines
- * change: the item under a pinch, or the top row's first item when the
- * columns of a level that draws rows change.
+ * change: the cell under a pinch, or else (any change of the columns into,
+ * out of or within drawn rows that is not a pinch, or a pinch with no cell
+ * under the fingers) the top row's first item.
  */
 private class KeptPosition(val itemIndex: Int, val offsetY: Int)
 
@@ -138,6 +164,10 @@ private class KeptPosition(val itemIndex: Int, val offsetY: Int)
  * so TalkBack users open photos at 3 or 5 columns.
  */
 private val ZoomLevel.drawsRows: Boolean get() = this == ZoomLevel.SMALL
+
+/** Items per lazy grid line in a grid [widthDp] wide: a drawn row's columns, else one cell. */
+private fun ZoomLevel.perLine(widthDp: Float, smallestWidthDp: Float): Int =
+    if (drawsRows) columnCount(widthDp, smallestWidthDp) else 1
 
 /**
  * The camera roll as a vertical timeline, oldest top-left and newest
@@ -169,39 +199,47 @@ fun GridScreen(
     val handledReveal = remember { mutableIntStateOf(anchor.revealRequest) }
     // The lazy grid's index of the first line: the header is the one item before it.
     val firstEntry = if (header != null) 1 else 0
+    val smallestWidthDp = LocalConfiguration.current.smallestScreenWidthDp.toFloat()
+    // The width last laid out at. A section kept composed but out of layout
+    // never measures the grid, yet builds its timeline here all the same.
+    val measuredWidthDp = remember { mutableFloatStateOf(0f) }
+    // A grid at its very top showing its header stays there, though a short list also sits at its bottom.
+    val followsBottom = { !gridState.canScrollForward && !(header != null && !gridState.canScrollBackward) }
+    // Building entries walks the whole timeline, so it stays off the main thread.
+    val timeline by produceState<GridTimeline?>(null, items, level, labels) {
+        val previous = value
+        val followBottom = if (previous == null) currentAnchor.pinnedToBottom else followsBottom()
+        val perLine = level.perLine(measuredWidthDp.floatValue, smallestWidthDp)
+        value = withContext(Dispatchers.Default) {
+            val grid = TimelineGrid(items, level, labels.zone)
+            GridTimeline(items, level, grid, GridRows(grid, perLine), isFirst = previous == null, followBottom = followBottom)
+        }
+    }
+    val shown = remember { ShownModel() }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val smallestWidthDp = LocalConfiguration.current.smallestScreenWidthDp.toFloat()
-        // Drawn rows hold as many items as the level has columns, so their lines depend on the width.
-        val perLine = if (level.drawsRows) level.columnCount(maxWidth.value, smallestWidthDp) else 1
-        // Building entries walks the whole timeline, so it stays off the main thread.
-        val model by produceState<GridModel?>(null, items, level, labels, perLine) {
-            val previous = value
-            // A grid at its very top showing its header stays there, though a short list also sits at its bottom.
-            val atHeader = header != null && !gridState.canScrollBackward
-            val followBottom = if (previous == null) currentAnchor.pinnedToBottom else !gridState.canScrollForward && !atHeader
-            // New rows put the lazy grid's index at another time; the top row's items stay in view instead.
-            if (previous != null && previous.rows.columns != perLine && keptPosition.value == null) {
-                keptPosition.value = topRow(gridState, previous, firstEntry)
-            }
-            val rows = withContext(Dispatchers.Default) { GridRows(TimelineGrid(items, level, labels.zone), perLine) }
-            value = GridModel(items, level, rows, isFirst = previous == null, followBottom = followBottom)
-        }
-        // A header shows before the entries exist, and with none, in the same
-        // lazy grid throughout: it is never swapped out as they arrive.
-        val current = model
-        if (current == null && header == null) return@BoxWithConstraints
-        // Layout follows the model's level, not the requested one: switching
+        SideEffect { measuredWidthDp.floatValue = maxWidth.value }
+        // Layout follows the timeline's level, not the requested one: switching
         // columns before the new entries exist would scroll the old grid and
         // lose the position the new model is about to restore.
-        val level = current?.level ?: level
+        val level = timeline?.level ?: level
+        val perLine = level.perLine(maxWidth.value, smallestWidthDp)
+        val current = timeline?.let { built ->
+            remember(built, perLine) {
+                // Reads the grid's last layout once, without recomposing as it scrolls.
+                Snapshot.withoutReadObservation { layOut(built, perLine, shown.model, gridState, firstEntry, followsBottom) }
+            }
+        }
+        SideEffect { shown.model = current }
+        // A header shows before the entries exist, and with none, in the same
+        // lazy grid throughout: it is never swapped out as they arrive.
+        if (current == null && header == null) return@BoxWithConstraints
         if (current != null && current.items.isEmpty() && header == null) {
             Text("No photos yet", Modifier.align(Alignment.Center).testTag("empty"), color = Color.Gray)
             return@BoxWithConstraints
         }
-        // Drawn rows split the width into the columns they were built for.
         val drawsRows = current != null && level.drawsRows
-        val columns = if (drawsRows) current.rows.columns else level.columnCount(maxWidth.value, smallestWidthDp)
+        val columns = level.columnCount(maxWidth.value, smallestWidthDp)
         val density = LocalDensity.current
         val cellPx = with(density) { (maxWidth / columns).roundToPx() }
         val thumbnailPx = thumbnailSizePx(cellPx)
@@ -227,7 +265,7 @@ fun GridScreen(
 
         LaunchedEffect(current) {
             if (current == null) return@LaunchedEffect
-            positionGrid(gridState, current, firstEntry, currentAnchor, keptPosition.value)
+            positionGrid(gridState, current, firstEntry, currentAnchor, keptPosition.value ?: current.kept)
             keptPosition.value = null
         }
         val onPinchStep by rememberUpdatedState { zoomIn: Boolean, focal: Offset ->
@@ -461,8 +499,8 @@ private fun thumbnailRequest(context: PlatformContext, sources: MediaSources, it
 private fun ThumbnailRow(items: List<MediaItem>, spans: List<CellSpan>, thumbnailPx: Int, imagePx: Int, modifier: Modifier = Modifier) {
     val context = LocalPlatformContext.current
     val sources = LocalMediaSources.current
-    val thumbnails = remember(items, thumbnailPx, imagePx, sources) {
-        RowThumbnails(items.map { thumbnailRequest(context, sources, it, thumbnailPx, imagePx) }, context)
+    val thumbnails = remember(items, thumbnailPx, imagePx, sources, context) {
+        RowThumbnails(items.size, context) { column -> thumbnailRequest(context, sources, items[column], thumbnailPx, imagePx) }
     }
     // The first cells are the widest, and set the row's height as they do a lazy grid line's.
     val height = with(LocalDensity.current) { spans.first().width.toDp() }
@@ -482,14 +520,15 @@ private fun ThumbnailRow(items: List<MediaItem>, spans: List<CellSpan>, thumbnai
 /** Draws [painter] scaled to fill the [side]-wide square at [left], centred and cropped like [ContentScale.Crop]. */
 private fun DrawScope.drawCropped(painter: Painter, left: Float, side: Float) {
     val intrinsic = painter.intrinsicSize
-    val drawn = if (intrinsic.isUnspecified || intrinsic.minDimension <= 0f) {
-        Size(side, side)
+    // An image without a size of its own fills the square.
+    val crop = if (intrinsic.isUnspecified || intrinsic.minDimension <= 0f) {
+        SquareCrop(0f, 0f, side, side)
     } else {
-        intrinsic * max(side / intrinsic.width, side / intrinsic.height)
+        squareCrop(intrinsic.width, intrinsic.height, side)
     }
     clipRect(left, 0f, left + side, side) {
-        translate(left + (side - drawn.width) / 2, (side - drawn.height) / 2) {
-            with(painter) { draw(drawn) }
+        translate(left + crop.left, crop.top) {
+            with(painter) { draw(Size(crop.width, crop.height)) }
         }
     }
 }
@@ -499,16 +538,20 @@ private fun DrawScope.drawCropped(painter: Painter, left: Float, side: Float) {
  * when it leaves. Enqueued on the main thread, a memory-cache hit arrives
  * before the row first draws, so a row scrolling back in shows no placeholder.
  */
-private class RowThumbnails(private val requests: List<ImageRequest.Builder>, private val context: PlatformContext) : RememberObserver {
-    private val painters = mutableStateListOf<Painter?>().apply { repeat(requests.size) { add(null) } }
+private class RowThumbnails(
+    private val count: Int,
+    private val context: PlatformContext,
+    private val request: (column: Int) -> ImageRequest.Builder,
+) : RememberObserver {
+    private val painters = mutableStateListOf<Painter?>().apply { repeat(count) { add(null) } }
     private var loads: List<Disposable> = emptyList()
 
     operator fun get(column: Int): Painter? = painters[column]
 
     override fun onRemembered() {
         val imageLoader = SingletonImageLoader.get(context)
-        loads = requests.mapIndexed { column, request ->
-            imageLoader.enqueue(request.target(onSuccess = { painters[column] = it.asPainter(context) }).build())
+        loads = List(count) { column ->
+            imageLoader.enqueue(request(column).target(onSuccess = { painters[column] = it.asPainter(context) }).build())
         }
     }
 
@@ -526,6 +569,33 @@ private fun BadgeIcon(icon: ImageVector, modifier: Modifier = Modifier) {
         Icon(icon, contentDescription = null, tint = Color.Black.copy(alpha = 0.6f), modifier = Modifier.padding(start = 1.dp, top = 1.dp).size(14.dp))
         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
     }
+}
+
+/**
+ * [timeline] in lines of [perLine] items, after [shown]. When only the width
+ * changed, the grid has stayed where it was since the timeline was built, so
+ * whether it follows the bottom is read anew ([followsBottom]). Other lines
+ * put the lazy grid's index at another time, so with the same items the top
+ * row's first item is kept in view.
+ */
+private fun layOut(
+    timeline: GridTimeline,
+    perLine: Int,
+    shown: GridModel?,
+    state: LazyGridState,
+    firstEntry: Int,
+    followsBottom: () -> Boolean,
+): GridModel {
+    val rows = if (timeline.rows.columns == perLine) timeline.rows else GridRows(timeline.grid, perLine)
+    val widthOnly = shown?.timeline === timeline
+    val kept = if (shown != null && shown.rows.columns != perLine && shown.items == timeline.items) topRow(state, shown, firstEntry) else null
+    return GridModel(
+        timeline,
+        rows,
+        isFirst = timeline.isFirst && !widthOnly,
+        followBottom = if (widthOnly) followsBottom() else timeline.followBottom,
+        kept = kept,
+    )
 }
 
 /**

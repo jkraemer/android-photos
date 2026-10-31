@@ -78,4 +78,13 @@ class GridRowsTest {
 
     @Test fun `cells divide an even width evenly`() =
         assertEquals(listOf(CellSpan(0, 10), CellSpan(12, 10), CellSpan(24, 10)), cellSpans(34, 3, 2))
+
+    @Test fun `a landscape image fills the square by its height and is cropped at both sides`() =
+        assertEquals(SquareCrop(-5f, 0f, 40f, 30f), squareCrop(400f, 300f, 30f))
+
+    @Test fun `a portrait image fills the square by its width and is cropped top and bottom`() =
+        assertEquals(SquareCrop(0f, -5f, 30f, 40f), squareCrop(300f, 400f, 30f))
+
+    @Test fun `a small square image is scaled up to the square`() =
+        assertEquals(SquareCrop(0f, 0f, 26f, 26f), squareCrop(10f, 10f, 26f))
 }
