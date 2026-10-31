@@ -150,9 +150,13 @@ class AlbumsViewModel(
         _albumZoomLevel.value = level
     }
 
-    /** The album grid reports its scroll position here as the user scrolls. */
+    /**
+     * The album grid reports its scroll position here as the user scrolls. A
+     * report keeps the current reveal request: one made before
+     * [closeAlbumItem] reached the grid would otherwise cancel it.
+     */
     fun anchorAlbumGrid(anchor: GridAnchor) {
-        _albumGridAnchor.value = anchor
+        _albumGridAnchor.value = anchor.copy(revealRequest = _albumGridAnchor.value.revealRequest)
     }
 
     fun openAlbumItem(id: MediaId) {

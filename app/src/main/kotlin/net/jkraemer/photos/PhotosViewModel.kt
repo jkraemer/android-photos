@@ -57,9 +57,13 @@ class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
         )
     }
 
-    /** The grid reports its scroll position here as the user scrolls. */
+    /**
+     * The grid reports its scroll position here as the user scrolls. A report
+     * keeps the current reveal request: one made before [close] reached the
+     * grid would otherwise cancel it.
+     */
     fun anchorGrid(anchor: GridAnchor) {
-        _gridAnchor.value = anchor
+        _gridAnchor.value = anchor.copy(revealRequest = _gridAnchor.value.revealRequest)
     }
 
     private var refreshing: Job? = null

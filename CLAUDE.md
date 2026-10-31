@@ -75,7 +75,9 @@ produces an unsigned APK.
   caller echoes reports back, and mid-fling an echo can be older than the
   latest report; its own reports carry the request unchanged, so even a stale
   one never moves the grid. Whoever sets an anchor from outside (closing the
-  detail view, opening an album) increments the request.
+  detail view, opening an album) increments the request, and storing a
+  report keeps the stored request, so a report racing the increment cannot
+  cancel it.
 - **`DetailScreen` reads items through `rememberUpdatedState` inside
   `BoxWithConstraints`.** The pager's page count updates before that
   subcomposition, so a captured list goes out of bounds when an item arrives.
