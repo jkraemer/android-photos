@@ -1,7 +1,6 @@
 package net.jkraemer.photos.ui.grid
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +48,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -198,8 +196,12 @@ fun GridScreen(
             }
         }
 
-        val onTap by rememberUpdatedState { position: Offset ->
-            if (current != null) cellAt(gridState, current, firstEntry, startPaddingPx, position)?.let { onOpen(current.items[it].id) }
+        val onTap by rememberUpdatedState { down: Offset, up: Offset ->
+            if (current != null) {
+                val cell = cellAt(gridState, current, firstEntry, startPaddingPx, down)
+                // A tap that slid onto a neighbour within the slop opens neither.
+                if (cell != null && cell == cellAt(gridState, current, firstEntry, startPaddingPx, up)) onOpen(current.items[cell].id)
+            }
         }
 
         val newestVisible by remember(current) {
@@ -237,9 +239,8 @@ fun GridScreen(
                 .fillMaxSize()
                 .pinchToZoom { zoomIn, focal -> onPinchStep(zoomIn, focal) }
                 // One detector for all cells: a clickable per cell made each new
-                // row slow to compose. Scrolling and pinching consume their
-                // pointers, which cancels the tap.
-                .pointerInput(Unit) { detectTapGestures(onTap = { onTap(it) }) }
+                // row slow to compose.
+                .taps { down, up -> onTap(down, up) }
                 .testTag("grid"),
         ) {
             if (header != null) {

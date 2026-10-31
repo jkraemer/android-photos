@@ -20,6 +20,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -219,6 +220,46 @@ class GridScreenTest {
         val grid = compose.onNodeWithTag("grid").fetchSemanticsNode().boundsInRoot
         val cell = centreOf("cell-14") - grid.topLeft
         compose.onNodeWithTag("grid").performTouchInput { click(cell) }
+        assertEquals(MediaId.Local(14), opened)
+    }
+
+    @Test fun `a sideways drag from one cell to another opens nothing`() {
+        var opened: MediaId? = null
+        show(daily(20), onOpen = { opened = it })
+        val grid = compose.onNodeWithTag("grid").fetchSemanticsNode().boundsInRoot
+        // 13, 14 and 15 share a row; the grid scrolls only vertically, so nothing consumes the drag.
+        val from = centreOf("cell-13") - grid.topLeft
+        val to = centreOf("cell-15") - grid.topLeft
+        compose.onNodeWithTag("grid").performTouchInput { swipe(from, to, durationMillis = 300) }
+        compose.waitForIdle()
+        assertEquals(null, opened)
+    }
+
+    @Test fun `a tap that slides onto the neighbouring cell within the slop opens neither`() {
+        var opened: MediaId? = null
+        show(daily(20), onOpen = { opened = it })
+        val grid = compose.onNodeWithTag("grid").fetchSemanticsNode().boundsInRoot
+        val left = compose.onNodeWithTag("cell-13").fetchSemanticsNode().boundsInRoot
+        val start = Offset(left.right - 1f, left.center.y) - grid.topLeft
+        compose.onNodeWithTag("grid").performTouchInput {
+            down(start)
+            // Across the 2 px gap into cell 14, still within the slop.
+            moveBy(Offset(minOf(5f, viewConfiguration.touchSlop - 1f), 0f))
+            up()
+        }
+        assertEquals(null, opened)
+    }
+
+    @Test fun `a wobble within the touch slop still opens the cell`() {
+        var opened: MediaId? = null
+        show(daily(20), onOpen = { opened = it })
+        val grid = compose.onNodeWithTag("grid").fetchSemanticsNode().boundsInRoot
+        val cell = centreOf("cell-14") - grid.topLeft
+        compose.onNodeWithTag("grid").performTouchInput {
+            down(cell)
+            moveBy(Offset(viewConfiguration.touchSlop / 3, viewConfiguration.touchSlop / 3))
+            up()
+        }
         assertEquals(MediaId.Local(14), opened)
     }
 
