@@ -36,11 +36,21 @@ class PhotosViewModelTest {
         assertEquals(MediaId.Local(3), viewModel.openItemId.value)
         viewModel.close(MediaId.Local(3))
         assertEquals(null, viewModel.openItemId.value)
-        assertEquals(GridAnchor(MediaId.Local(3), pinnedToBottom = true), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(MediaId.Local(3), pinnedToBottom = true, revealRequest = 1), viewModel.gridAnchor.value)
         viewModel.close(MediaId.Local(2))
-        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false, revealRequest = 2), viewModel.gridAnchor.value)
         viewModel.close(null)
-        assertEquals(GridAnchor(null, pinnedToBottom = true), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(null, pinnedToBottom = true, revealRequest = 3), viewModel.gridAnchor.value)
+    }
+
+    @Test fun `the grid's own reports keep the reveal request`() {
+        val viewModel = PhotosViewModel(FakeMediaRepository(items))
+        viewModel.close(MediaId.Local(2))
+        val report = GridAnchor(MediaId.Local(1), pinnedToBottom = false, revealRequest = 1)
+        viewModel.anchorGrid(report)
+        assertEquals(report, viewModel.gridAnchor.value)
+        viewModel.close(MediaId.Local(1))
+        assertEquals(GridAnchor(MediaId.Local(1), pinnedToBottom = false, revealRequest = 2), viewModel.gridAnchor.value)
     }
 
     @Test fun `launches at LARGE`() =

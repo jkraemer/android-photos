@@ -133,7 +133,7 @@ class AlbumsViewModel(
         closeAlbum()
         _openAlbumId.value = id
         _albumZoomLevel.value = ZoomLevel.LARGE
-        _albumGridAnchor.value = ALBUM_TOP
+        revealInAlbumGrid(ALBUM_TOP)
         albumLoading = viewModelScope.launch {
             repository.albumItems(id).collect { _albumItems.value = it }
         }
@@ -162,7 +162,12 @@ class AlbumsViewModel(
     /** Leaves the album's detail view; the album grid then shows [lastViewedId]. */
     fun closeAlbumItem(lastViewedId: MediaId?) {
         _openAlbumItemId.value = null
-        _albumGridAnchor.value = GridAnchor(lastViewedId, pinnedToBottom = false)
+        revealInAlbumGrid(GridAnchor(lastViewedId, pinnedToBottom = false))
+    }
+
+    /** Moves the album grid to [anchor], as a new reveal request. */
+    private fun revealInAlbumGrid(anchor: GridAnchor) {
+        _albumGridAnchor.value = anchor.copy(revealRequest = _albumGridAnchor.value.revealRequest + 1)
     }
 
     private companion object {

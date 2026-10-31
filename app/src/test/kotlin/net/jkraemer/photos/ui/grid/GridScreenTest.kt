@@ -318,9 +318,39 @@ class GridScreenTest {
             GridScreen(daily(200), ZoomLevel.LARGE, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = {})
         }
         awaitGrid()
-        anchor = GridAnchor(itemId = MediaId.Local(20), pinnedToBottom = false)
+        anchor = GridAnchor(itemId = MediaId.Local(20), pinnedToBottom = false, revealRequest = 1)
         compose.waitForIdle()
         compose.onNodeWithTag("cell-20").assertIsDisplayed()
+    }
+
+    @Test fun `an echo of an earlier report does not move the grid`() {
+        val reports = mutableListOf<GridAnchor>()
+        var anchor by mutableStateOf(bottom)
+        compose.setContent {
+            GridScreen(daily(200), ZoomLevel.LARGE, labels, anchor, onAnchorChange = { reports += it }, onLevelChange = {}, onOpen = {})
+        }
+        awaitGrid()
+        compose.waitForIdle()
+        val atBottom = reports.last()
+        compose.onNodeWithTag("grid").performScrollToIndex(0)
+        compose.waitForIdle()
+        // The caller hands back the report from before the scroll, the way a stored report lags a fling.
+        anchor = atBottom
+        compose.waitForIdle()
+        compose.onNodeWithTag("cell-1").assertIsDisplayed()
+        compose.onNodeWithTag("cell-200").assertDoesNotExist()
+    }
+
+    @Test fun `a report carries the anchor's reveal request`() {
+        val reports = mutableListOf<GridAnchor>()
+        compose.setContent {
+            GridScreen(daily(200), ZoomLevel.LARGE, labels, bottom.copy(revealRequest = 7), onAnchorChange = { reports += it }, onLevelChange = {}, onOpen = {})
+        }
+        awaitGrid()
+        compose.onNodeWithTag("grid").performScrollToIndex(0)
+        compose.waitForIdle()
+        assertTrue(reports.isNotEmpty())
+        assertTrue(reports.all { it.revealRequest == 7 })
     }
 
     private val top = GridAnchor(itemId = null, pinnedToBottom = false)
@@ -355,7 +385,7 @@ class GridScreenTest {
         assertEquals(MediaId.Local(newestFullyVisible.toLong()), reports.last().itemId)
 
         // Closing the detail view on item 20 brings it back on screen.
-        anchor = GridAnchor(MediaId.Local(20), pinnedToBottom = false)
+        anchor = GridAnchor(MediaId.Local(20), pinnedToBottom = false, revealRequest = 1)
         compose.waitForIdle()
         compose.onNodeWithTag("cell-20").assertIsDisplayed()
 

@@ -17,8 +17,11 @@ import net.jkraemer.photos.media.MediaRepository
 /**
  * Where the grid should be: at [itemId], or at the very bottom when
  * [pinnedToBottom] (the launch position and "following new photos").
+ * The caller increments [revealRequest] when the grid must bring the anchor
+ * on screen; the grid's own reports carry it unchanged, so an anchor handed
+ * back from a report never moves the grid.
  */
-data class GridAnchor(val itemId: MediaId?, val pinnedToBottom: Boolean)
+data class GridAnchor(val itemId: MediaId?, val pinnedToBottom: Boolean, val revealRequest: Int = 0)
 
 /** Screen state that has to survive rotation. */
 class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
@@ -47,7 +50,11 @@ class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
     fun close(lastViewedId: MediaId?) {
         _openItemId.value = null
         val newest = timeline.value?.items?.lastOrNull()?.id
-        _gridAnchor.value = GridAnchor(lastViewedId, pinnedToBottom = lastViewedId == null || lastViewedId == newest)
+        _gridAnchor.value = GridAnchor(
+            lastViewedId,
+            pinnedToBottom = lastViewedId == null || lastViewedId == newest,
+            revealRequest = _gridAnchor.value.revealRequest + 1,
+        )
     }
 
     /** The grid reports its scroll position here as the user scrolls. */

@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -98,7 +99,8 @@ private class PinchFocus(val itemIndex: Int, val offsetY: Int)
 
 /**
  * The camera roll as a vertical timeline, oldest top-left and newest
- * bottom-right, at [level]. Opens at [anchor] and reports its position back
+ * bottom-right, at [level]. Opens at [anchor], brings it on screen again
+ * whenever its reveal request changes, and reports its position back
  * through [onAnchorChange] as the user scrolls. A [header] scrolls with the
  * grid, full width above the first entry. With the caller's controls
  * [controlsHeight] tall under the status bar, the floating date sits below
@@ -120,9 +122,9 @@ fun GridScreen(
     val gridState = rememberLazyGridState()
     val currentAnchor by rememberUpdatedState(anchor)
     val pinchFocus = remember { mutableStateOf<PinchFocus?>(null) }
-    // The anchor this grid reported itself; when it comes back through the
-    // caller it describes where the grid already is (or just was, mid-fling).
-    val lastReported = remember { mutableStateOf<GridAnchor?>(null) }
+    // The reveal request last acted on. The first anchor counts as handled:
+    // positioning the grid on first show already places it there.
+    val handledReveal = remember { mutableIntStateOf(anchor.revealRequest) }
     // The lazy grid's index of the first entry: the header is the one item before it.
     val firstEntry = if (header != null) 1 else 0
     // Building entries walks the whole timeline, so it stays off the main thread.
@@ -180,14 +182,15 @@ fun GridScreen(
                 .distinctUntilChanged()
                 .collect { (index, atBottom) ->
                     if (index != null) {
-                        val report = GridAnchor(current.items[index].id, atBottom)
-                        lastReported.value = report
-                        reportAnchor(report)
+                        // An echo of a report, even a stale one mid-fling, is no reveal request.
+                        reportAnchor(GridAnchor(current.items[index].id, atBottom, currentAnchor.revealRequest))
                     }
                 }
         }
-        LaunchedEffect(anchor, current == null) {
-            if (current != null && anchor != lastReported.value) revealAnchor(gridState, current, firstEntry, anchor)
+        LaunchedEffect(anchor.revealRequest, current == null) {
+            if (current == null || anchor.revealRequest == handledReveal.intValue) return@LaunchedEffect
+            handledReveal.intValue = anchor.revealRequest
+            revealAnchor(gridState, current, firstEntry, anchor)
         }
 
         LazyVerticalGrid(

@@ -201,7 +201,7 @@ class AlbumsViewModelTest {
         storeAlbum("a1", "asset-1")
         viewModel.openAlbum("a1")
         assertEquals(listOf(MediaId.Remote("asset-1")), awaitAlbumItemIds())
-        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false), viewModel.albumGridAnchor.value)
+        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false, revealRequest = 1), viewModel.albumGridAnchor.value)
         assertEquals(ZoomLevel.LARGE, viewModel.albumZoomLevel.value)
         assertNull(viewModel.openAlbumItemId.value)
     }
@@ -212,14 +212,14 @@ class AlbumsViewModelTest {
         viewModel.openAlbum("a1")
         awaitAlbumItemIds()
         viewModel.setAlbumZoomLevel(ZoomLevel.SMALL)
-        viewModel.anchorAlbumGrid(GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = true))
+        viewModel.anchorAlbumGrid(viewModel.albumGridAnchor.value.copy(itemId = MediaId.Remote("asset-1"), pinnedToBottom = true))
         viewModel.openAlbumItem(MediaId.Remote("asset-1"))
         viewModel.closeAlbum()
         assertNull(viewModel.albumItems.value)
         assertNull(viewModel.openAlbumItemId.value)
         viewModel.openAlbum("a2")
         assertEquals(listOf(MediaId.Remote("asset-2")), awaitAlbumItemIds())
-        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false), viewModel.albumGridAnchor.value)
+        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false, revealRequest = 2), viewModel.albumGridAnchor.value)
         assertEquals(ZoomLevel.LARGE, viewModel.albumZoomLevel.value)
     }
 
@@ -228,9 +228,23 @@ class AlbumsViewModelTest {
         viewModel.openAlbum("a1")
         viewModel.openAlbumItem(MediaId.Remote("asset-1"))
         assertEquals(MediaId.Remote("asset-1"), viewModel.openAlbumItemId.value)
+        val opened = viewModel.albumGridAnchor.value.revealRequest
         viewModel.closeAlbumItem(MediaId.Remote("asset-1"))
         assertNull(viewModel.openAlbumItemId.value)
-        assertEquals(GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = false), viewModel.albumGridAnchor.value)
+        assertEquals(
+            GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = false, revealRequest = opened + 1),
+            viewModel.albumGridAnchor.value,
+        )
+    }
+
+    @Test fun `the album grid's own reports keep the reveal request`() {
+        storeAlbum("a1", "asset-1")
+        viewModel.openAlbum("a1")
+        val report = viewModel.albumGridAnchor.value.copy(itemId = MediaId.Remote("asset-1"), pinnedToBottom = true)
+        viewModel.anchorAlbumGrid(report)
+        assertEquals(report, viewModel.albumGridAnchor.value)
+        viewModel.closeAlbumItem(MediaId.Remote("asset-1"))
+        assertEquals(report.revealRequest + 1, viewModel.albumGridAnchor.value.revealRequest)
     }
 
     @Test fun `an open album's items come from the server and are stored`() {

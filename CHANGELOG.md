@@ -31,6 +31,11 @@ User-visible changes, in the spirit of [Keep a Changelog](https://keepachangelog
 
 - Delete is offered only for photos that are only on the phone.
 
+### Fixed
+
+- A fling through the grid keeps going instead of stopping and jumping back,
+  sometimes to the newest photo.
+
 ## [0.2.0] - 2026-10-28
 
 ### Added

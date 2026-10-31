@@ -71,8 +71,11 @@ produces an unsigned APK.
 - **`GridScreen` lays out from the built model's level, not the requested
   one.** Switching columns before the new entries exist scrolls the old grid
   and loses the position the new model is about to restore.
-- **`GridScreen` ignores an anchor equal to the one it last reported.** The
-  caller echoes reports back; acting on the echo would yank the grid mid-fling.
+- **`GridScreen` moves only on a changed `GridAnchor.revealRequest`.** The
+  caller echoes reports back, and mid-fling an echo can be older than the
+  latest report; its own reports carry the request unchanged, so even a stale
+  one never moves the grid. Whoever sets an anchor from outside (closing the
+  detail view, opening an album) increments the request.
 - **`DetailScreen` reads items through `rememberUpdatedState` inside
   `BoxWithConstraints`.** The pager's page count updates before that
   subcomposition, so a captured list goes out of bounds when an item arrives.
