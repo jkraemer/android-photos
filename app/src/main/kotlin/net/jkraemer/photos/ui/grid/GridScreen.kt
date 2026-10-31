@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
@@ -151,8 +153,14 @@ fun GridScreen(
             return@BoxWithConstraints
         }
         val columns = level.columnCount(maxWidth.value, LocalConfiguration.current.smallestScreenWidthDp.toFloat())
-        val cellPx = with(LocalDensity.current) { (maxWidth / columns).roundToPx() }
+        val density = LocalDensity.current
+        val cellPx = with(density) { (maxWidth / columns).roundToPx() }
         val thumbnailPx = thumbnailSizePx(cellPx)
+        // The width the grid lays a cell out at (some get one pixel more), known
+        // before layout so no cell's image waits for its constraints. Asking
+        // for more would make Coil's memory cache reject a sampled thumbnail
+        // smaller than that, and fetch it again.
+        val imagePx = with(density) { (constraints.maxWidth - level.gapDp.dp.roundToPx() * (columns - 1)) / columns }
 
         LaunchedEffect(current) {
             if (current == null) return@LaunchedEffect
@@ -244,7 +252,7 @@ fun GridScreen(
                     contentType = { GridEntry.Cell::class },
                 ) { offset ->
                     val item = current.items[(entries[first + offset] as GridEntry.Cell).itemIndex]
-                    Cell(item, level, thumbnailPx, onClick = { onOpen(item.id) })
+                    Cell(item, level, thumbnailPx, imagePx, onClick = { onOpen(item.id) })
                 }
             }
         }
@@ -300,7 +308,7 @@ private fun HeaderLabel(headline: Headline, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Cell(item: MediaItem, level: ZoomLevel, thumbnailPx: Int, onClick: () -> Unit) {
+private fun Cell(item: MediaItem, level: ZoomLevel, thumbnailPx: Int, imagePx: Int, onClick: () -> Unit) {
     Box(
         Modifier
             .aspectRatio(1f)
@@ -308,8 +316,13 @@ private fun Cell(item: MediaItem, level: ZoomLevel, thumbnailPx: Int, onClick: (
             .clickable(onClick = onClick)
             .testTag("cell-${item.id.key}"),
     ) {
+        val context = LocalPlatformContext.current
+        val sources = LocalMediaSources.current
+        val request = remember(item, thumbnailPx, imagePx, sources) {
+            ImageRequest.Builder(context).data(sources.thumbnail(item, thumbnailPx)).size(imagePx).build()
+        }
         AsyncImage(
-            model = LocalMediaSources.current.thumbnail(item, thumbnailPx),
+            model = request,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

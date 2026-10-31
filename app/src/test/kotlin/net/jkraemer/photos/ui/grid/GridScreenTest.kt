@@ -26,6 +26,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertTextEquals
+import coil3.request.ImageRequest
+import coil3.size.Size
+import coil3.size.SizeResolver
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -38,6 +41,7 @@ import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.Presence
 import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.item
+import net.jkraemer.photos.media.MediaThumbnail
 import net.jkraemer.photos.useFakeImages
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -200,6 +204,17 @@ class GridScreenTest {
         show(daily(20), onOpen = { opened = it })
         compose.onNodeWithTag("cell-20").performClick()
         assertEquals(MediaId.Local(20), opened)
+    }
+
+    @Test fun `a cell asks for its thumbnail at its own size up front`() {
+        val requests = mutableListOf<ImageRequest>()
+        useFakeImages(requests = requests)
+        show(daily(3))
+        compose.waitForIdle()
+        val request = synchronized(requests) { requests.last { (it.data as MediaThumbnail).uri.toString().endsWith("/3") } }
+        // 412 px less two 2 px gaps, in three columns; MediaStore's thumbnail keeps its 64 px step.
+        assertEquals(192, (request.data as MediaThumbnail).sizePx)
+        assertEquals(SizeResolver(Size(136, 136)), request.sizeResolver)
     }
 
     /** Hosts the grid with its level in state, the way the activity does. */
