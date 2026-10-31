@@ -182,11 +182,11 @@ fun GridScreen(
                 .distinctUntilChanged()
                 .collect { (index, atBottom) ->
                     if (index != null) {
-                        // An echo of a report, even a stale one mid-fling, is no reveal request.
                         reportAnchor(GridAnchor(current.items[index].id, atBottom, currentAnchor.revealRequest))
                     }
                 }
         }
+        // An echo of a report, even a stale one mid-fling, is no reveal request.
         LaunchedEffect(anchor.revealRequest, current == null) {
             if (current == null || anchor.revealRequest == handledReveal.intValue) return@LaunchedEffect
             handledReveal.intValue = anchor.revealRequest

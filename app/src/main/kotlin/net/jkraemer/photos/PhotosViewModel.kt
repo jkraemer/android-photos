@@ -59,11 +59,11 @@ class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
 
     /**
      * The grid reports its scroll position here as the user scrolls. A report
-     * keeps the current reveal request: one made before [close] reached the
-     * grid would otherwise cancel it.
+     * stamped with an older reveal request was made before [close] reached the
+     * grid and is dropped, so it cannot replace the anchor to reveal.
      */
     fun anchorGrid(anchor: GridAnchor) {
-        _gridAnchor.value = anchor.copy(revealRequest = _gridAnchor.value.revealRequest)
+        if (anchor.revealRequest == _gridAnchor.value.revealRequest) _gridAnchor.value = anchor
     }
 
     private var refreshing: Job? = null

@@ -152,11 +152,12 @@ class AlbumsViewModel(
 
     /**
      * The album grid reports its scroll position here as the user scrolls. A
-     * report keeps the current reveal request: one made before
-     * [closeAlbumItem] reached the grid would otherwise cancel it.
+     * report stamped with an older reveal request was made before
+     * [closeAlbumItem] reached the grid and is dropped, so it cannot replace
+     * the anchor to reveal.
      */
     fun anchorAlbumGrid(anchor: GridAnchor) {
-        _albumGridAnchor.value = anchor.copy(revealRequest = _albumGridAnchor.value.revealRequest)
+        if (anchor.revealRequest == _albumGridAnchor.value.revealRequest) _albumGridAnchor.value = anchor
     }
 
     fun openAlbumItem(id: MediaId) {

@@ -237,16 +237,14 @@ class AlbumsViewModelTest {
         )
     }
 
-    @Test fun `a report racing closeAlbumItem does not cancel its reveal request`() {
+    @Test fun `a report older than closeAlbumItem is dropped`() {
         storeAlbum("a1", "asset-1")
         viewModel.openAlbum("a1")
         val before = viewModel.albumGridAnchor.value.revealRequest
         viewModel.closeAlbumItem(MediaId.Remote("asset-1"))
-        viewModel.anchorAlbumGrid(GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = true, revealRequest = before))
-        assertEquals(
-            GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = true, revealRequest = before + 1),
-            viewModel.albumGridAnchor.value,
-        )
+        val closed = viewModel.albumGridAnchor.value
+        viewModel.anchorAlbumGrid(GridAnchor(itemId = null, pinnedToBottom = true, revealRequest = before))
+        assertEquals(closed, viewModel.albumGridAnchor.value)
     }
 
     @Test fun `the album grid's own reports keep the reveal request`() {

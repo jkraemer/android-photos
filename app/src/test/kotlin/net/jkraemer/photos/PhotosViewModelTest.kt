@@ -43,11 +43,12 @@ class PhotosViewModelTest {
         assertEquals(GridAnchor(null, pinnedToBottom = true, revealRequest = 3), viewModel.gridAnchor.value)
     }
 
-    @Test fun `a report racing close does not cancel its reveal request`() {
+    @Test fun `a report older than close is dropped`() {
         val viewModel = PhotosViewModel(FakeMediaRepository(items))
         viewModel.close(MediaId.Local(2))
-        viewModel.anchorGrid(GridAnchor(MediaId.Local(1), pinnedToBottom = false, revealRequest = 0))
-        assertEquals(GridAnchor(MediaId.Local(1), pinnedToBottom = false, revealRequest = 1), viewModel.gridAnchor.value)
+        val closed = viewModel.gridAnchor.value
+        viewModel.anchorGrid(GridAnchor(MediaId.Local(1), pinnedToBottom = true, revealRequest = 0))
+        assertEquals(closed, viewModel.gridAnchor.value)
     }
 
     @Test fun `the grid's own reports keep the reveal request`() {
