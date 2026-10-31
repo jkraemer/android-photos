@@ -13,7 +13,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -204,6 +211,45 @@ class GridScreenTest {
         show(daily(20), onOpen = { opened = it })
         compose.onNodeWithTag("cell-20").performClick()
         assertEquals(MediaId.Local(20), opened)
+    }
+
+    @Test fun `a tap on the grid opens the cell under it`() {
+        var opened: MediaId? = null
+        show(daily(20), onOpen = { opened = it })
+        val grid = compose.onNodeWithTag("grid").fetchSemanticsNode().boundsInRoot
+        val cell = centreOf("cell-14") - grid.topLeft
+        compose.onNodeWithTag("grid").performTouchInput { click(cell) }
+        assertEquals(MediaId.Local(14), opened)
+    }
+
+    @Test fun `a cell is an image that accessibility services can open`() {
+        var opened: MediaId? = null
+        show(daily(20), onOpen = { opened = it })
+        compose.onNodeWithTag("cell-20")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Image))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(MediaId.Local(20), opened)
+    }
+
+    @Test fun `a swipe across the cells opens nothing`() {
+        var opened: MediaId? = null
+        show(daily(200), onOpen = { opened = it })
+        compose.onNodeWithTag("grid").performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        assertEquals(null, opened)
+    }
+
+    @Test fun `a pinch opens nothing`() {
+        var opened: MediaId? = null
+        var level by mutableStateOf(ZoomLevel.LARGE)
+        compose.setContent {
+            GridScreen(daily(200), level, labels, bottom, onAnchorChange = {}, onLevelChange = { level = it }, onOpen = { opened = it })
+        }
+        awaitGrid()
+        pinch(centreOf("grid"), from = 180f, to = 60f)
+        compose.waitForIdle()
+        assertEquals(ZoomLevel.MEDIUM, level)
+        assertEquals(null, opened)
     }
 
     @Test fun `a cell asks for its thumbnail at its own size up front`() {
@@ -434,6 +480,16 @@ class GridScreenTest {
         compose.waitForIdle()
         compose.onNodeWithTag("hero").assertIsDisplayed()
         assertEquals(topOf("grid"), topOf("hero"), 0.5f)
+    }
+
+    @Test fun `a tap on the header opens nothing`() {
+        var opened: MediaId? = null
+        compose.setContent {
+            GridScreen(daily(100), ZoomLevel.LARGE, labels, top, onAnchorChange = {}, onLevelChange = {}, onOpen = { opened = it }, header = hero)
+        }
+        awaitTag("hero")
+        compose.onNodeWithTag("hero").performClick()
+        assertEquals(null, opened)
     }
 
     @Test fun `the floating date waits until the header has scrolled off`() {

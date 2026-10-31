@@ -185,6 +185,8 @@ class AlbumScreenTest {
         show(listOf(a, b, c), candidates = listOf(a.id, b.id))
         awaitTag("cell-b")
         compose.onNodeWithTag("cell-b").performClick()
+        // The photo is open once the click has been composed; only then is the clock held.
+        compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         // Past one turn and its crossfade; two candidates would come back to a after 4 s.
         compose.mainClock.advanceTimeBy(2_500)

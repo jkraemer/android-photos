@@ -1,7 +1,7 @@
 package net.jkraemer.photos.ui.grid
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,14 +42,22 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -162,6 +171,15 @@ fun GridScreen(
         // smaller than that, and fetch it again.
         val imagePx = with(density) { (constraints.maxWidth - level.gapDp.dp.roundToPx() * (columns - 1)) / columns }
 
+        // A header reaches under the status bar, like a cover photo.
+        val contentPadding = if (header == null) {
+            WindowInsets.systemBars.asPaddingValues()
+        } else {
+            PaddingValues(bottom = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding())
+        }
+        // Cells report their x after this padding (a navigation bar at the side); pointers include it.
+        val startPaddingPx = with(density) { contentPadding.calculateStartPadding(LocalLayoutDirection.current).roundToPx() }
+
         LaunchedEffect(current) {
             if (current == null) return@LaunchedEffect
             positionGrid(gridState, current, firstEntry, currentAnchor, pinchFocus.value)
@@ -171,9 +189,13 @@ fun GridScreen(
             val next = if (zoomIn) level.closer() else level.farther()
             // Before the entries exist there is no cell to keep under the fingers.
             if (current != null && next != level) {
-                pinchFocus.value = cellUnder(gridState, current, firstEntry, focal)
+                pinchFocus.value = cellUnder(gridState, current, firstEntry, startPaddingPx, focal)
                 onLevelChange(next)
             }
+        }
+
+        val onTap by rememberUpdatedState { position: Offset ->
+            if (current != null) cellAt(gridState, current, firstEntry, startPaddingPx, position)?.let { onOpen(current.items[it].id) }
         }
 
         val newestVisible by remember(current) {
@@ -204,17 +226,16 @@ fun GridScreen(
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = gridState,
-            // A header reaches under the status bar, like a cover photo.
-            contentPadding = if (header == null) {
-                WindowInsets.systemBars.asPaddingValues()
-            } else {
-                PaddingValues(bottom = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding())
-            },
+            contentPadding = contentPadding,
             horizontalArrangement = Arrangement.spacedBy(level.gapDp.dp),
             verticalArrangement = Arrangement.spacedBy(level.gapDp.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .pinchToZoom { zoomIn, focal -> onPinchStep(zoomIn, focal) }
+                // One detector for all cells: a clickable per cell made each new
+                // row slow to compose. Scrolling and pinching consume their
+                // pointers, which cancels the tap.
+                .pointerInput(Unit) { detectTapGestures(onTap = { onTap(it) }) }
                 .testTag("grid"),
         ) {
             if (header != null) {
@@ -313,7 +334,11 @@ private fun Cell(item: MediaItem, level: ZoomLevel, thumbnailPx: Int, imagePx: I
         Modifier
             .aspectRatio(1f)
             .background(Color.DarkGray)
-            .clickable(onClick = onClick)
+            // Touches reach the grid's one tap detector; this opens the cell for accessibility services.
+            .semantics(mergeDescendants = true) {
+                role = Role.Image
+                onClick { onClick(); true }
+            }
             .testTag("cell-${item.id.key}"),
     ) {
         val context = LocalPlatformContext.current
@@ -401,20 +426,31 @@ private suspend fun revealAnchor(state: LazyGridState, model: GridModel, firstEn
     if (!fullyVisible) state.scrollToItem(entryIndex)
 }
 
-/** The laid-out cell nearest to [focal] (in grid coordinates), with its row offset. */
-private fun cellUnder(state: LazyGridState, model: GridModel, firstEntry: Int, focal: Offset): PinchFocus? {
+/** A cell on screen: its timeline item, its row's offset in the viewport, and its [bounds] in grid coordinates. */
+private class LaidOutCell(val itemIndex: Int, val offsetY: Int, val bounds: Rect)
+
+/** The cells on screen; [startPaddingPx] is the grid's content padding at its start edge. */
+private fun laidOutCells(state: LazyGridState, model: GridModel, firstEntry: Int, startPaddingPx: Int): List<LaidOutCell> {
     val layout = state.layoutInfo
-    return layout.visibleItemsInfo
-        .mapNotNull { info ->
-            val cell = model.grid.entries.getOrNull(info.index - firstEntry) as? GridEntry.Cell ?: return@mapNotNull null
-            // Item offsets start after the top content padding; the pointer's do not.
-            val top = info.offset.y - layout.viewportStartOffset
-            val centre = Offset(info.offset.x + info.size.width / 2f, top + info.size.height / 2f)
-            Triple(cell.itemIndex, info.offset.y, (centre - focal).getDistanceSquared())
-        }
-        .minByOrNull { it.third }
-        ?.let { (itemIndex, offsetY, _) -> PinchFocus(itemIndex, offsetY) }
+    return layout.visibleItemsInfo.mapNotNull { info ->
+        val cell = model.grid.entries.getOrNull(info.index - firstEntry) as? GridEntry.Cell ?: return@mapNotNull null
+        // Item offsets start after the top and start content padding; the pointer's do not.
+        val top = info.offset.y - layout.viewportStartOffset
+        val left = info.offset.x + startPaddingPx
+        val bounds = Rect(Offset(left.toFloat(), top.toFloat()), Size(info.size.width.toFloat(), info.size.height.toFloat()))
+        LaidOutCell(cell.itemIndex, info.offset.y, bounds)
+    }
 }
+
+/** The laid-out cell nearest to [focal] (in grid coordinates), with its row offset. */
+private fun cellUnder(state: LazyGridState, model: GridModel, firstEntry: Int, startPaddingPx: Int, focal: Offset): PinchFocus? =
+    laidOutCells(state, model, firstEntry, startPaddingPx)
+        .minByOrNull { (it.bounds.center - focal).getDistanceSquared() }
+        ?.let { PinchFocus(it.itemIndex, it.offsetY) }
+
+/** The timeline index of the cell at [position] (in grid coordinates); null over a gap, header or padding. */
+private fun cellAt(state: LazyGridState, model: GridModel, firstEntry: Int, startPaddingPx: Int, position: Offset): Int? =
+    laidOutCells(state, model, firstEntry, startPaddingPx).firstOrNull { position in it.bounds }?.itemIndex
 
 private fun newestVisibleItem(state: LazyGridState, model: GridModel, firstEntry: Int): Int? {
     val layout = state.layoutInfo
