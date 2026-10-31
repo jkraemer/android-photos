@@ -318,10 +318,8 @@ private fun HeaderLabel(headline: Headline, modifier: Modifier = Modifier) {
         Text(
             buildAnnotatedString {
                 append(headline.name)
-                headline.year?.let {
-                    append(" ")
-                    withStyle(SpanStyle(color = Color.LightGray)) { append(it) }
-                }
+                append(" ")
+                withStyle(SpanStyle(color = Color.LightGray)) { append(headline.year) }
             },
             Modifier
                 .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(4.dp))

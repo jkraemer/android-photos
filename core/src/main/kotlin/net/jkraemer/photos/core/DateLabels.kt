@@ -6,7 +6,7 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 /** A header's text: a month's [name], and the [year] it belongs to, shown subdued. */
-data class Headline(val name: String, val year: String?)
+data class Headline(val name: String, val year: String)
 
 /** Every date string the app shows, formatted for the device [locale], on each photo's own clock or in [zone] when its offset is unknown. */
 class DateLabels(val locale: Locale, val zone: ZoneId) {
