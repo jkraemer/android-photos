@@ -11,11 +11,13 @@ import android.net.Uri
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -235,7 +238,8 @@ class MainActivityTest {
                 fun header(labels: DateLabels) = labels.header(ZoomLevel.SMALL, photo)!!.let { "${it.name} ${it.year}" }
                 scenario.onActivity { ViewModelProvider(it)[PhotosViewModel::class.java].setZoomLevel(ZoomLevel.SMALL) }
                 awaitText(header(utc))
-                compose.onNodeWithTag("cell-1").performClick()
+                // At 15 columns the row is drawn, without a node per cell; the photo is its first cell.
+                compose.onNodeWithTag("row-1").performTouchInput { click(Offset(1f, centerY)) }
                 compose.onNodeWithTag("timestamp").assertTextEquals(utc.timestamp(photo))
 
                 changeTimeZone(app, TimeZone.getTimeZone("Asia/Tokyo"))

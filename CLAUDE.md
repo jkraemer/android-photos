@@ -42,6 +42,8 @@ produces an unsigned APK.
   `albumItems`, `albumsInDisplayOrder`, `nextCover`);
   `LibraryTimeline.kt` merges the Library (`ServerTimeline`, `libraryItems`:
   twins once, DNGs and hidden stack members out; `monthsToReload`);
+  `GridRows`/`cellSpans` turn the grid's entries into the lazy grid's
+  lines (a cell each, or whole rows at 15 columns) and split a row's width;
   `MediaId` is `Local` (MediaStore id) or `Remote` (Immich asset id);
   `Presence` says whether an item is on the phone, the server or both.
 - **`app`** touches the system: `MediaStoreRepository` (query + observer
@@ -71,6 +73,16 @@ produces an unsigned APK.
 - **`GridScreen` lays out from the built model's level, not the requested
   one.** Switching columns before the new entries exist scrolls the old grid
   and loses the position the new model is about to restore.
+- **At 15 columns `GridScreen` draws each row as one canvas** (`ThumbnailRow`),
+  so the lazy grid's items are rows, not cells. A composed cell per
+  thumbnail (Box, `AsyncImage`, semantics) made every row scrolling in cost
+  15 small UI trees, and a fling could not keep up. Drawn cells have no
+  semantics nodes (TalkBack opens photos at 3 or 5 columns); taps, pinch
+  focus and anchors map positions through `GridRows` and `cellSpans`, which
+  split a row exactly like a lazy grid splits its columns. The rows depend on
+  the column count, so a width change rebuilds the model and keeps the top
+  row's items in view. A row enqueues its Coil requests on the main thread
+  when remembered, so memory-cache hits draw in its first frame.
 - **`GridScreen` moves only on a changed `GridAnchor.revealRequest`.** The
   caller echoes reports back, and mid-fling an echo can be older than the
   latest report; its own reports carry the request unchanged, so even a stale

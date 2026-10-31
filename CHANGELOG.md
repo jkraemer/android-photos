@@ -32,6 +32,9 @@ User-visible changes, in the spirit of [Keep a Changelog](https://keepachangelog
 - Delete is offered only for photos that are only on the phone.
 - The 30-column zoom level is gone; 15 columns (with month headers) is now
   the farthest. It was too slow to be useful with a whole Immich library.
+- The 15-column grid draws its photos a row at a time, which takes far
+  less work while scrolling. TalkBack therefore opens single photos at 3 or
+  5 columns only.
 
 ### Fixed
 

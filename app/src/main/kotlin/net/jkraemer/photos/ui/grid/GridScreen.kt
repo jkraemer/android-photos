@@ -1,5 +1,6 @@
 package net.jkraemer.photos.ui.grid
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -31,9 +32,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -44,9 +47,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -66,15 +74,25 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.compose.asPainter
+import coil3.request.Disposable
 import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
+import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import net.jkraemer.photos.GridAnchor
+import net.jkraemer.photos.core.CellSpan
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.GridEntry
+import net.jkraemer.photos.core.GridLine
+import net.jkraemer.photos.core.GridRows
 import net.jkraemer.photos.core.Headline
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
@@ -83,9 +101,11 @@ import net.jkraemer.photos.core.Presence
 import net.jkraemer.photos.core.TimelineGrid
 import net.jkraemer.photos.core.VisibleCell
 import net.jkraemer.photos.core.ZoomLevel
+import net.jkraemer.photos.core.cellSpans
 import net.jkraemer.photos.core.formatDuration
 import net.jkraemer.photos.core.newestFullyVisible
 import net.jkraemer.photos.media.LocalMediaSources
+import net.jkraemer.photos.media.MediaSources
 import net.jkraemer.photos.media.thumbnailSizePx
 import net.jkraemer.photos.ui.CloudOffIcon
 import net.jkraemer.photos.ui.StackIcon
@@ -99,13 +119,25 @@ import net.jkraemer.photos.ui.fadesUnderControls
 private class GridModel(
     val items: List<MediaItem>,
     val level: ZoomLevel,
-    val grid: TimelineGrid,
+    val rows: GridRows,
     val isFirst: Boolean,
     val followBottom: Boolean,
 )
 
-/** The item under a pinch and its row's offset in the viewport, to restore after the level changes. */
-private class PinchFocus(val itemIndex: Int, val offsetY: Int)
+/**
+ * An item and its row's offset in the viewport, to restore when the lines
+ * change: the item under a pinch, or the top row's first item when the
+ * columns of a level that draws rows change.
+ */
+private class KeptPosition(val itemIndex: Int, val offsetY: Int)
+
+/**
+ * Whether the level draws each row as one canvas. At 15 columns a cell per
+ * item made the grid compose some 15 small UI trees for every row scrolling
+ * in, which kept a fling from keeping up; a drawn row has no node per cell,
+ * so TalkBack users open photos at 3 or 5 columns.
+ */
+private val ZoomLevel.drawsRows: Boolean get() = this == ZoomLevel.SMALL
 
 /**
  * The camera roll as a vertical timeline, oldest top-left and newest
@@ -131,23 +163,30 @@ fun GridScreen(
 ) {
     val gridState = rememberLazyGridState()
     val currentAnchor by rememberUpdatedState(anchor)
-    val pinchFocus = remember { mutableStateOf<PinchFocus?>(null) }
+    val keptPosition = remember { mutableStateOf<KeptPosition?>(null) }
     // The reveal request last acted on. The first anchor counts as handled:
     // positioning the grid on first show already places it there.
     val handledReveal = remember { mutableIntStateOf(anchor.revealRequest) }
-    // The lazy grid's index of the first entry: the header is the one item before it.
+    // The lazy grid's index of the first line: the header is the one item before it.
     val firstEntry = if (header != null) 1 else 0
-    // Building entries walks the whole timeline, so it stays off the main thread.
-    val model by produceState<GridModel?>(null, items, level, labels) {
-        val previous = value
-        // A grid at its very top showing its header stays there, though a short list also sits at its bottom.
-        val atHeader = header != null && !gridState.canScrollBackward
-        val followBottom = if (previous == null) currentAnchor.pinnedToBottom else !gridState.canScrollForward && !atHeader
-        val grid = withContext(Dispatchers.Default) { TimelineGrid(items, level, labels.zone) }
-        value = GridModel(items, level, grid, isFirst = previous == null, followBottom = followBottom)
-    }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
+        val smallestWidthDp = LocalConfiguration.current.smallestScreenWidthDp.toFloat()
+        // Drawn rows hold as many items as the level has columns, so their lines depend on the width.
+        val perLine = if (level.drawsRows) level.columnCount(maxWidth.value, smallestWidthDp) else 1
+        // Building entries walks the whole timeline, so it stays off the main thread.
+        val model by produceState<GridModel?>(null, items, level, labels, perLine) {
+            val previous = value
+            // A grid at its very top showing its header stays there, though a short list also sits at its bottom.
+            val atHeader = header != null && !gridState.canScrollBackward
+            val followBottom = if (previous == null) currentAnchor.pinnedToBottom else !gridState.canScrollForward && !atHeader
+            // New rows put the lazy grid's index at another time; the top row's items stay in view instead.
+            if (previous != null && previous.rows.columns != perLine && keptPosition.value == null) {
+                keptPosition.value = topRow(gridState, previous, firstEntry)
+            }
+            val rows = withContext(Dispatchers.Default) { GridRows(TimelineGrid(items, level, labels.zone), perLine) }
+            value = GridModel(items, level, rows, isFirst = previous == null, followBottom = followBottom)
+        }
         // A header shows before the entries exist, and with none, in the same
         // lazy grid throughout: it is never swapped out as they arrive.
         val current = model
@@ -160,7 +199,9 @@ fun GridScreen(
             Text("No photos yet", Modifier.align(Alignment.Center).testTag("empty"), color = Color.Gray)
             return@BoxWithConstraints
         }
-        val columns = level.columnCount(maxWidth.value, LocalConfiguration.current.smallestScreenWidthDp.toFloat())
+        // Drawn rows split the width into the columns they were built for.
+        val drawsRows = current != null && level.drawsRows
+        val columns = if (drawsRows) current.rows.columns else level.columnCount(maxWidth.value, smallestWidthDp)
         val density = LocalDensity.current
         val cellPx = with(density) { (maxWidth / columns).roundToPx() }
         val thumbnailPx = thumbnailSizePx(cellPx)
@@ -174,33 +215,35 @@ fun GridScreen(
         // Cells report their x after this padding (a navigation bar at the side); pointers include it.
         val startPaddingPx = with(density) { contentPadding.calculateStartPadding(layoutDirection).roundToPx() }
         val endPaddingPx = with(density) { contentPadding.calculateEndPadding(layoutDirection).roundToPx() }
-        // The width the grid lays a cell out at (some get one pixel more), known
-        // before layout so no cell's image waits for its constraints. Asking
-        // for more would make Coil's memory cache reject a sampled thumbnail
-        // smaller than that, and fetch it again.
-        val imagePx = with(density) {
-            (constraints.maxWidth - startPaddingPx - endPaddingPx - level.gapDp.dp.roundToPx() * (columns - 1)) / columns
+        val gapPx = with(density) { level.gapDp.dp.roundToPx() }
+        val spans = remember(constraints.maxWidth, startPaddingPx, endPaddingPx, columns, gapPx) {
+            cellSpans(constraints.maxWidth - startPaddingPx - endPaddingPx, columns, gapPx)
         }
+        // The width the grid lays its narrowest cells out at (some get one pixel
+        // more), known before layout so no cell's image waits for its
+        // constraints. Asking for more would make Coil's memory cache reject a
+        // sampled thumbnail smaller than that, and fetch it again.
+        val imagePx = spans.last().width
 
         LaunchedEffect(current) {
             if (current == null) return@LaunchedEffect
-            positionGrid(gridState, current, firstEntry, currentAnchor, pinchFocus.value)
-            pinchFocus.value = null
+            positionGrid(gridState, current, firstEntry, currentAnchor, keptPosition.value)
+            keptPosition.value = null
         }
         val onPinchStep by rememberUpdatedState { zoomIn: Boolean, focal: Offset ->
             val next = if (zoomIn) level.closer() else level.farther()
             // Before the entries exist there is no cell to keep under the fingers.
             if (current != null && next != level) {
-                pinchFocus.value = cellUnder(gridState, current, firstEntry, startPaddingPx, focal)
+                keptPosition.value = cellUnder(gridState, current, firstEntry, startPaddingPx, spans, focal)
                 onLevelChange(next)
             }
         }
 
         val onTap by rememberUpdatedState { down: Offset, up: Offset ->
             if (current != null) {
-                val cell = cellAt(gridState, current, firstEntry, startPaddingPx, down)
+                val cell = cellAt(gridState, current, firstEntry, startPaddingPx, spans, down)
                 // A tap that slid onto a neighbour within the slop opens neither.
-                if (cell != null && cell == cellAt(gridState, current, firstEntry, startPaddingPx, up)) onOpen(current.items[cell].id)
+                if (cell != null && cell == cellAt(gridState, current, firstEntry, startPaddingPx, spans, up)) onOpen(current.items[cell].id)
             }
         }
 
@@ -250,19 +293,20 @@ fun GridScreen(
             // a new row, while its label floats over the photos below it and
             // sticks to the top until the next header takes over. The row is
             // 1dp, not 0: on the device a zero-height item draws the label's
-            // backing but not its text. The cells
+            // backing but not its text. The lines
             // between two headers form one run, so the grid's item indices stay
-            // those of the entries, after [firstEntry].
+            // those of the lines, after [firstEntry]. A line is one cell, or a
+            // whole drawn row at a level that draws rows.
             if (current == null) return@LazyVerticalGrid
-            val entries = current.grid.entries
+            val lines = current.rows.lines
             var start = 0
-            while (start < entries.size) {
-                val entry = entries[start]
-                if (entry is GridEntry.Header) {
-                    stickyHeader(key = "h-${current.items[entry.firstItemIndex].id.key}", contentType = GridEntry.Header::class) {
+            while (start < lines.size) {
+                val line = lines[start]
+                if (line is GridLine.Header) {
+                    stickyHeader(key = "h-${current.items[line.firstItemIndex].id.key}", contentType = GridLine.Header::class) {
                         Box(Modifier.fillMaxWidth().height(1.dp).zIndex(1f).wrapContentHeight(Alignment.Top, unbounded = true)) {
                             HeaderLabel(
-                                labels.header(level, current.items[entry.firstItemIndex])!!,
+                                labels.header(level, current.items[line.firstItemIndex])!!,
                                 if (controlsHeight > 0.dp) Modifier.fadesUnderControls(controlsHeight) else Modifier,
                             )
                         }
@@ -271,14 +315,30 @@ fun GridScreen(
                     continue
                 }
                 val first = start
-                while (start < entries.size && entries[start] is GridEntry.Cell) start++
-                items(
-                    count = start - first,
-                    key = { current.items[(entries[first + it] as GridEntry.Cell).itemIndex].id.key },
-                    contentType = { GridEntry.Cell::class },
-                ) { offset ->
-                    val item = current.items[(entries[first + offset] as GridEntry.Cell).itemIndex]
-                    Cell(item, level, thumbnailPx, imagePx, onClick = { onOpen(item.id) })
+                while (start < lines.size && lines[start] is GridLine.Row) start++
+                val rowAt = { offset: Int -> lines[first + offset] as GridLine.Row }
+                if (drawsRows) {
+                    items(
+                        count = start - first,
+                        key = { current.items[rowAt(it).firstItemIndex].id.key },
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = { GridLine.Row::class },
+                    ) { offset ->
+                        val row = rowAt(offset)
+                        ThumbnailRow(
+                            current.items.subList(row.firstItemIndex, row.lastItemIndex + 1), spans, thumbnailPx, imagePx,
+                            Modifier.testTag("row-${current.items[row.firstItemIndex].id.key}"),
+                        )
+                    }
+                } else {
+                    items(
+                        count = start - first,
+                        key = { current.items[rowAt(it).firstItemIndex].id.key },
+                        contentType = { GridEntry.Cell::class },
+                    ) { offset ->
+                        val item = current.items[rowAt(offset).firstItemIndex]
+                        Cell(item, level, thumbnailPx, imagePx, onClick = { onOpen(item.id) })
+                    }
                 }
             }
         }
@@ -347,7 +407,7 @@ private fun Cell(item: MediaItem, level: ZoomLevel, thumbnailPx: Int, imagePx: I
         val context = LocalPlatformContext.current
         val sources = LocalMediaSources.current
         val request = remember(item, thumbnailPx, imagePx, sources) {
-            ImageRequest.Builder(context).data(sources.thumbnail(item, thumbnailPx)).size(imagePx).build()
+            thumbnailRequest(context, sources, item, thumbnailPx, imagePx).build()
         }
         AsyncImage(
             model = request,
@@ -380,6 +440,83 @@ private fun Cell(item: MediaItem, level: ZoomLevel, thumbnailPx: Int, imagePx: I
     }
 }
 
+/**
+ * A cell's thumbnail request: MediaStore's (or the server's) thumbnail at
+ * [thumbnailPx], the cache key's size, asked for at the [imagePx] the cell is
+ * laid out at. Scale and precision are what AsyncImage fills in for a cropped
+ * image, so a drawn row's request finds the same memory-cache entries.
+ */
+private fun thumbnailRequest(context: PlatformContext, sources: MediaSources, item: MediaItem, thumbnailPx: Int, imagePx: Int) =
+    ImageRequest.Builder(context)
+        .data(sources.thumbnail(item, thumbnailPx))
+        .size(imagePx)
+        .scale(Scale.FILL)
+        .precision(Precision.INEXACT)
+
+/**
+ * A row of [items] drawn as one canvas, each thumbnail cropped to its square
+ * of [spans] over a dark grey placeholder until it arrives.
+ */
+@Composable
+private fun ThumbnailRow(items: List<MediaItem>, spans: List<CellSpan>, thumbnailPx: Int, imagePx: Int, modifier: Modifier = Modifier) {
+    val context = LocalPlatformContext.current
+    val sources = LocalMediaSources.current
+    val thumbnails = remember(items, thumbnailPx, imagePx, sources) {
+        RowThumbnails(items.map { thumbnailRequest(context, sources, it, thumbnailPx, imagePx) }, context)
+    }
+    // The first cells are the widest, and set the row's height as they do a lazy grid line's.
+    val height = with(LocalDensity.current) { spans.first().width.toDp() }
+    Canvas(modifier.fillMaxWidth().height(height)) {
+        for (column in items.indices) {
+            val span = spans[column]
+            val painter = thumbnails[column]
+            if (painter == null) {
+                drawRect(Color.DarkGray, Offset(span.left.toFloat(), 0f), Size(span.width.toFloat(), span.width.toFloat()))
+            } else {
+                drawCropped(painter, span.left.toFloat(), span.width.toFloat())
+            }
+        }
+    }
+}
+
+/** Draws [painter] scaled to fill the [side]-wide square at [left], centred and cropped like [ContentScale.Crop]. */
+private fun DrawScope.drawCropped(painter: Painter, left: Float, side: Float) {
+    val intrinsic = painter.intrinsicSize
+    val drawn = if (intrinsic.isUnspecified || intrinsic.minDimension <= 0f) {
+        Size(side, side)
+    } else {
+        intrinsic * max(side / intrinsic.width, side / intrinsic.height)
+    }
+    clipRect(left, 0f, left + side, side) {
+        translate(left + (side - drawn.width) / 2, (side - drawn.height) / 2) {
+            with(painter) { draw(drawn) }
+        }
+    }
+}
+
+/**
+ * A drawn row's thumbnails, requested while the row is composed and cancelled
+ * when it leaves. Enqueued on the main thread, a memory-cache hit arrives
+ * before the row first draws, so a row scrolling back in shows no placeholder.
+ */
+private class RowThumbnails(private val requests: List<ImageRequest.Builder>, private val context: PlatformContext) : RememberObserver {
+    private val painters = mutableStateListOf<Painter?>().apply { repeat(requests.size) { add(null) } }
+    private var loads: List<Disposable> = emptyList()
+
+    operator fun get(column: Int): Painter? = painters[column]
+
+    override fun onRemembered() {
+        val imageLoader = SingletonImageLoader.get(context)
+        loads = requests.mapIndexed { column, request ->
+            imageLoader.enqueue(request.target(onSuccess = { painters[column] = it.asPainter(context) }).build())
+        }
+    }
+
+    override fun onForgotten() = loads.forEach { it.dispose() }
+
+    override fun onAbandoned() = Unit
+}
+
 private val BADGE_TEXT = TextStyle(color = Color.White, fontSize = 12.sp, shadow = Shadow(Color.Black, blurRadius = 4f))
 
 /** A white icon over a dark offset copy, which stands in for the duration's text shadow and keeps it readable over any photo. */
@@ -396,70 +533,87 @@ private fun BadgeIcon(icon: ImageVector, modifier: Modifier = Modifier) {
  * fingers after a pinch, or at the anchored item on first show. Entry
  * indices start at the grid's [firstEntry] item.
  */
-private suspend fun positionGrid(state: LazyGridState, model: GridModel, firstEntry: Int, anchor: GridAnchor, focus: PinchFocus?) {
-    val entries = model.grid.entries
+private suspend fun positionGrid(state: LazyGridState, model: GridModel, firstEntry: Int, anchor: GridAnchor, kept: KeptPosition?) {
     if (model.followBottom) {
-        state.scrollToItem(firstEntry + entries.lastIndex)
+        state.scrollToItem(firstEntry + model.rows.lines.lastIndex)
         return
     }
-    if (focus != null && focus.itemIndex < model.items.size) {
-        state.scrollToItem(firstEntry + model.grid.entryIndexOf(focus.itemIndex))
-        state.scrollBy(-focus.offsetY.toFloat())
+    if (kept != null && kept.itemIndex < model.items.size) {
+        state.scrollToItem(firstEntry + model.rows.lineIndexOf(kept.itemIndex))
+        state.scrollBy(-kept.offsetY.toFloat())
         return
     }
     if (!model.isFirst) return
     val anchorIndex = model.items.indexOfFirst { it.id == anchor.itemId }
-    if (anchorIndex >= 0) state.scrollToItem(firstEntry + model.grid.entryIndexOf(anchorIndex))
+    if (anchorIndex >= 0) state.scrollToItem(firstEntry + model.rows.lineIndexOf(anchorIndex))
 }
 
 /** Brings an anchor set from outside (e.g. the item last viewed in detail) on screen if it is not. */
 private suspend fun revealAnchor(state: LazyGridState, model: GridModel, firstEntry: Int, anchor: GridAnchor) {
     if (anchor.pinnedToBottom) {
-        if (state.canScrollForward) state.scrollToItem(firstEntry + model.grid.entries.lastIndex)
+        if (state.canScrollForward) state.scrollToItem(firstEntry + model.rows.lines.lastIndex)
         return
     }
     val itemIndex = model.items.indexOfFirst { it.id == anchor.itemId }
     if (itemIndex < 0) return
-    val entryIndex = firstEntry + model.grid.entryIndexOf(itemIndex)
+    val lineIndex = firstEntry + model.rows.lineIndexOf(itemIndex)
     val layout = state.layoutInfo
-    val info = layout.visibleItemsInfo.firstOrNull { it.index == entryIndex }
+    val info = layout.visibleItemsInfo.firstOrNull { it.index == lineIndex }
     val fullyVisible = info != null &&
         info.offset.y >= layout.viewportStartOffset &&
         info.offset.y + info.size.height <= layout.viewportEndOffset
-    if (!fullyVisible) state.scrollToItem(entryIndex)
+    if (!fullyVisible) state.scrollToItem(lineIndex)
 }
 
 /** A cell on screen: its timeline item, its row's offset in the viewport, and its [bounds] in grid coordinates. */
 private class LaidOutCell(val itemIndex: Int, val offsetY: Int, val bounds: Rect)
 
-/** The cells on screen; [startPaddingPx] is the grid's content padding at its start edge. */
-private fun laidOutCells(state: LazyGridState, model: GridModel, firstEntry: Int, startPaddingPx: Int): List<LaidOutCell> {
+/**
+ * The cells on screen; [startPaddingPx] is the grid's content padding at its
+ * start edge. A drawn row's cells lie at its [spans]; any other line is one cell.
+ */
+private fun laidOutCells(state: LazyGridState, model: GridModel, firstEntry: Int, startPaddingPx: Int, spans: List<CellSpan>): List<LaidOutCell> {
     val layout = state.layoutInfo
-    return layout.visibleItemsInfo.mapNotNull { info ->
-        val cell = model.grid.entries.getOrNull(info.index - firstEntry) as? GridEntry.Cell ?: return@mapNotNull null
+    val drawsRows = model.level.drawsRows
+    return layout.visibleItemsInfo.flatMap { info ->
+        val row = model.rows.lines.getOrNull(info.index - firstEntry) as? GridLine.Row ?: return@flatMap emptyList()
         // Item offsets start after the top and start content padding; the pointer's do not.
-        val top = info.offset.y - layout.viewportStartOffset
-        val left = info.offset.x + startPaddingPx
-        val bounds = Rect(Offset(left.toFloat(), top.toFloat()), Size(info.size.width.toFloat(), info.size.height.toFloat()))
-        LaidOutCell(cell.itemIndex, info.offset.y, bounds)
+        val top = (info.offset.y - layout.viewportStartOffset).toFloat()
+        val left = (info.offset.x + startPaddingPx).toFloat()
+        if (drawsRows) {
+            (0 until row.count).map { column ->
+                val span = spans[column]
+                val bounds = Rect(Offset(left + span.left, top), Size(span.width.toFloat(), span.width.toFloat()))
+                LaidOutCell(row.firstItemIndex + column, info.offset.y, bounds)
+            }
+        } else {
+            listOf(LaidOutCell(row.firstItemIndex, info.offset.y, Rect(Offset(left, top), Size(info.size.width.toFloat(), info.size.height.toFloat()))))
+        }
     }
 }
 
 /** The laid-out cell nearest to [focal] (in grid coordinates), with its row offset. */
-private fun cellUnder(state: LazyGridState, model: GridModel, firstEntry: Int, startPaddingPx: Int, focal: Offset): PinchFocus? =
-    laidOutCells(state, model, firstEntry, startPaddingPx)
+private fun cellUnder(state: LazyGridState, model: GridModel, firstEntry: Int, startPaddingPx: Int, spans: List<CellSpan>, focal: Offset): KeptPosition? =
+    laidOutCells(state, model, firstEntry, startPaddingPx, spans)
         .minByOrNull { (it.bounds.center - focal).getDistanceSquared() }
-        ?.let { PinchFocus(it.itemIndex, it.offsetY) }
+        ?.let { KeptPosition(it.itemIndex, it.offsetY) }
 
 /** The timeline index of the cell at [position] (in grid coordinates); null over a gap, header or padding. */
-private fun cellAt(state: LazyGridState, model: GridModel, firstEntry: Int, startPaddingPx: Int, position: Offset): Int? =
-    laidOutCells(state, model, firstEntry, startPaddingPx).firstOrNull { position in it.bounds }?.itemIndex
+private fun cellAt(state: LazyGridState, model: GridModel, firstEntry: Int, startPaddingPx: Int, spans: List<CellSpan>, position: Offset): Int? =
+    laidOutCells(state, model, firstEntry, startPaddingPx, spans).firstOrNull { position in it.bounds }?.itemIndex
 
+/** The first item of the topmost row on screen, with its row offset. */
+private fun topRow(state: LazyGridState, model: GridModel, firstEntry: Int): KeptPosition? =
+    state.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { info ->
+        (model.rows.lines.getOrNull(info.index - firstEntry) as? GridLine.Row)?.let { KeptPosition(it.firstItemIndex, info.offset.y) }
+    }
+
+/** The newest item in a fully visible line; a line's newest item is its last. */
 private fun newestVisibleItem(state: LazyGridState, model: GridModel, firstEntry: Int): Int? {
     val layout = state.layoutInfo
     val cells = layout.visibleItemsInfo.mapNotNull { info ->
-        (model.grid.entries.getOrNull(info.index - firstEntry) as? GridEntry.Cell)?.let {
-            VisibleCell(it.itemIndex, info.offset.y, info.offset.y + info.size.height)
+        (model.rows.lines.getOrNull(info.index - firstEntry) as? GridLine.Row)?.let {
+            VisibleCell(it.lastItemIndex, info.offset.y, info.offset.y + info.size.height)
         }
     }
     return newestFullyVisible(cells, layout.viewportStartOffset, layout.viewportEndOffset)

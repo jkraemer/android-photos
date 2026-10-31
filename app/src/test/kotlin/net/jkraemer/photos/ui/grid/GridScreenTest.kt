@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
@@ -35,6 +36,8 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.assertTextEquals
 import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
 import coil3.size.Size
 import coil3.size.SizeResolver
 import java.time.Duration
@@ -43,14 +46,18 @@ import java.time.ZoneId
 import java.util.Locale
 import net.jkraemer.photos.GridAnchor
 import net.jkraemer.photos.core.DateLabels
+import net.jkraemer.photos.core.GridLine
+import net.jkraemer.photos.core.GridRows
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.Presence
+import net.jkraemer.photos.core.TimelineGrid
 import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.item
 import net.jkraemer.photos.media.MediaThumbnail
 import net.jkraemer.photos.useFakeImages
+import net.jkraemer.photos.usePendingImages
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -148,7 +155,7 @@ class GridScreenTest {
     @Test fun `SMALL draws the month label over its first photos instead of a row of its own`() {
         show(daily(200), ZoomLevel.SMALL)
         // daily(200) ends on 22 Oct, so id 179 is the first October photo.
-        val firstOfOctober = compose.onNodeWithTag("cell-179").fetchSemanticsNode().boundsInRoot
+        val firstOfOctober = compose.onNodeWithTag("row-179").fetchSemanticsNode().boundsInRoot
         val label = compose.onNodeWithText("Oct 2026").fetchSemanticsNode().boundsInRoot
         assertTrue("label at ${label.top}, first photo at ${firstOfOctober.top}", label.top >= firstOfOctober.top)
     }
@@ -203,7 +210,7 @@ class GridScreenTest {
 
     @Test fun `video duration is hidden at SMALL`() {
         show(daily(10) + item(11, newest.plusSeconds(60), MediaKind.VIDEO, durationMs = 65_000), ZoomLevel.SMALL)
-        compose.onNodeWithTag("cell-11").assertIsDisplayed()
+        compose.onNodeWithTag("row-1").assertIsDisplayed()
         compose.onNodeWithText("1:05").assertDoesNotExist()
     }
 
@@ -302,6 +309,201 @@ class GridScreenTest {
         // 412 px less two 2 px gaps, in three columns; MediaStore's thumbnail keeps its 64 px step.
         assertEquals(192, (request.data as MediaThumbnail).sizePx)
         assertEquals(SizeResolver(Size(136, 136)), request.sizeResolver)
+    }
+
+    /** daily(1000) at SMALL ends with October's 22 photos, in rows starting at ids 979 and 994. */
+    private val thousand by lazy { daily(1000) }
+
+    /** At SMALL, the tag of the drawn row holding item [id], and its column there. */
+    private fun rowOf(items: List<MediaItem>, id: Long, columns: Int = 15): Pair<String, Int> {
+        val rows = GridRows(TimelineGrid(items, ZoomLevel.SMALL, labels.zone), columns)
+        val index = items.indexOfFirst { it.id == MediaId.Local(id) }
+        val row = rows.lines[rows.lineIndexOf(index)] as GridLine.Row
+        return "row-${items[row.firstItemIndex].id.key}" to index - row.firstItemIndex
+    }
+
+    /** The centre of [column] in the row tagged [rowTag], 15 columns across, in root coordinates. */
+    private fun centreIn(rowTag: String, column: Int): Offset {
+        val row = compose.onNodeWithTag(rowTag).fetchSemanticsNode().boundsInRoot
+        return Offset(row.left + row.width * (column + 0.5f) / 15, row.top + row.width / 15 / 2)
+    }
+
+    private fun centreOf(items: List<MediaItem>, id: Long) = rowOf(items, id).let { (tag, column) -> centreIn(tag, column) }
+
+    @Test fun `SMALL composes one node per row, not per cell`() {
+        show(thousand, ZoomLevel.SMALL)
+        awaitTag("row-994")
+        compose.onNodeWithTag("row-979").assertExists()
+        compose.onNodeWithTag("row-980").assertDoesNotExist()
+        val cells = compose.onAllNodes(SemanticsMatcher("tagged as a cell") { node ->
+            node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("cell-") == true
+        }, useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(0, cells.size)
+    }
+
+    @Test fun `SMALL opens with the newest row at the bottom`() {
+        show(thousand, ZoomLevel.SMALL)
+        awaitTag("row-994")
+        val grid = compose.onNodeWithTag("grid").fetchSemanticsNode().boundsInRoot
+        val newestRow = compose.onNodeWithTag("row-994").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(grid.bottom, newestRow.bottom, 1f)
+        compose.onNodeWithTag("row-1").assertDoesNotExist()
+    }
+
+    @Test fun `SMALL rows keep the cell geometry of a 15-column grid`() {
+        show(thousand, ZoomLevel.SMALL)
+        awaitTag("row-994")
+        // 412 px less 14 one-pixel gaps: cells 27 px (the first eight) and 26 px, rows a pixel apart.
+        val full = compose.onNodeWithTag("row-979").fetchSemanticsNode().boundsInRoot
+        val partial = compose.onNodeWithTag("row-994").fetchSemanticsNode().boundsInRoot
+        assertEquals(412f, full.width)
+        assertEquals(27f, full.height)
+        assertEquals(full.bottom + 1f, partial.top)
+    }
+
+    @Test fun `a tap at SMALL opens the cell under it`() {
+        var opened: MediaId? = null
+        show(thousand, ZoomLevel.SMALL, onOpen = { opened = it })
+        awaitTag("row-994")
+        compose.onNodeWithTag("grid").performTouchInput { click(centreIn("row-979", 4)) }
+        assertEquals(MediaId.Local(983), opened)
+        compose.onNodeWithTag("grid").performTouchInput { click(centreIn("row-994", 6)) }
+        assertEquals(MediaId.Local(1000), opened)
+    }
+
+    @Test fun `a tap past the end of a partial row opens nothing`() {
+        var opened: MediaId? = null
+        show(thousand, ZoomLevel.SMALL, onOpen = { opened = it })
+        awaitTag("row-994")
+        compose.onNodeWithTag("grid").performTouchInput { click(centreIn("row-994", 7)) }
+        assertEquals(null, opened)
+    }
+
+    @Test fun `a tap on the gap between two drawn cells opens nothing`() {
+        var opened: MediaId? = null
+        show(thousand, ZoomLevel.SMALL, onOpen = { opened = it })
+        awaitTag("row-994")
+        val row = compose.onNodeWithTag("row-979").fetchSemanticsNode().boundsInRoot
+        // The first cell is 27 px wide; the gap after it is the pixel column at x = 27.
+        compose.onNodeWithTag("grid").performTouchInput { click(Offset(row.left + 27.5f, row.center.y)) }
+        assertEquals(null, opened)
+    }
+
+    @Test fun `spreading SMALL to MEDIUM keeps the cell under the fingers`() {
+        val items = thousand
+        val level = showZoomable(items, ZoomLevel.SMALL, GridAnchor(MediaId.Local(500), pinnedToBottom = false))
+        val (tag, _) = rowOf(items, 650)
+        awaitTag(tag)
+        // Item 650's row sits well below the top; its eighth cell is near the middle of the screen's width.
+        val id = items[items.indexOfFirst { it.id.key == tag.removePrefix("row-") } + 7].id.key.toLong()
+        val focus = centreOf(items, id)
+        pinch(focus, from = 40f, to = 150f)
+        compose.waitForIdle()
+        assertEquals(ZoomLevel.MEDIUM, level())
+        awaitTag("cell-$id")
+        compose.waitForIdle()
+        val cell = compose.onNodeWithTag("cell-$id").fetchSemanticsNode().boundsInRoot
+        assertTrue("cell $id at ${cell.top}..${cell.bottom}, finger at ${focus.y}", focus.y in cell.top..cell.bottom)
+    }
+
+    @Test fun `pinching MEDIUM to SMALL keeps the row of the cell under the fingers in place`() {
+        val items = thousand
+        val level = showZoomable(items, ZoomLevel.MEDIUM, GridAnchor(MediaId.Local(500), pinnedToBottom = false))
+        // 500 ends the top row at MEDIUM; 533 is the middle column seven rows down.
+        val cell = compose.onNodeWithTag("cell-533").fetchSemanticsNode().boundsInRoot
+        pinch(cell.center, from = 180f, to = 60f)
+        compose.waitForIdle()
+        assertEquals(ZoomLevel.SMALL, level())
+        val (tag, _) = rowOf(items, 533)
+        awaitTag(tag)
+        compose.waitForIdle()
+        // The smaller row starts where the cell's row started, as at every level change.
+        assertEquals(cell.top, compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top, 1f)
+    }
+
+    @Test fun `a reveal request at SMALL scrolls to the item's row`() {
+        var anchor by mutableStateOf(bottom)
+        compose.setContent {
+            GridScreen(thousand, ZoomLevel.SMALL, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = {})
+        }
+        awaitTag("row-994")
+        val (tag, _) = rowOf(thousand, 20)
+        compose.onNodeWithTag(tag).assertDoesNotExist()
+        anchor = GridAnchor(itemId = MediaId.Local(20), pinnedToBottom = false, revealRequest = 1)
+        compose.waitForIdle()
+        compose.onNodeWithTag(tag).assertIsDisplayed()
+    }
+
+    @Test fun `SMALL reports the newest fully visible item`() {
+        val reports = mutableListOf<GridAnchor>()
+        compose.setContent {
+            GridScreen(thousand, ZoomLevel.SMALL, labels, bottom, onAnchorChange = { reports += it }, onLevelChange = {}, onOpen = {})
+        }
+        awaitTag("row-994")
+        compose.waitForIdle()
+        assertEquals(GridAnchor(itemId = MediaId.Local(1000), pinnedToBottom = true), reports.last())
+        compose.onNodeWithTag("grid").performScrollToIndex(0)
+        compose.waitForIdle()
+        val scrolled = reports.last()
+        assertEquals(false, scrolled.pinnedToBottom)
+        // The newest item of a fully visible row ends that row: the next item starts the row below.
+        val id = scrolled.itemId!!.key.toLong()
+        val (tag, column) = rowOf(thousand, id)
+        val (nextTag, nextColumn) = rowOf(thousand, id + 1)
+        assertTrue("$id at $tag/$column, ${id + 1} at $nextTag/$nextColumn", nextTag != tag && nextColumn == 0)
+        val grid = compose.onNodeWithTag("grid").fetchSemanticsNode().boundsInRoot
+        assertTrue(compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.bottom <= grid.bottom)
+        // Bounds in root are clipped to the grid; the row's own size is not.
+        val next = compose.onAllNodes(hasTestTag(nextTag)).fetchSemanticsNodes().singleOrNull()?.let { it.positionInRoot.y + it.size.height }
+        assertTrue("next row ends at $next", next == null || next > grid.bottom)
+    }
+
+    @Test fun `a row asks for each thumbnail like a cell does`() {
+        val requests = mutableListOf<ImageRequest>()
+        useFakeImages(requests = requests)
+        show(daily(3), ZoomLevel.SMALL)
+        compose.waitForIdle()
+        val request = synchronized(requests) { requests.last { (it.data as MediaThumbnail).uri.toString().endsWith("/3") } }
+        // 27 px cells keep MediaStore's 64 px step; the narrowest cell is 26 px wide.
+        assertEquals(64, (request.data as MediaThumbnail).sizePx)
+        assertEquals(SizeResolver(Size(26, 26)), request.sizeResolver)
+        // What AsyncImage fills in for a cropped image, which decides whether a memory-cache entry fits.
+        assertEquals(Scale.FILL, request.scale)
+        assertEquals(Precision.INEXACT, request.precision)
+    }
+
+    @Test fun `a row that leaves the screen cancels its requests`() {
+        val started = mutableListOf<ImageRequest>()
+        val cancelled = mutableListOf<ImageRequest>()
+        usePendingImages(started, cancelled)
+        show(thousand, ZoomLevel.SMALL)
+        awaitTag("row-994")
+        val isNewest = { request: ImageRequest -> (request.data as MediaThumbnail).uri.toString().endsWith("/1000") }
+        compose.waitUntil(5_000) { synchronized(started) { started.any(isNewest) } }
+        assertTrue(synchronized(cancelled) { cancelled.none(isNewest) })
+        compose.onNodeWithTag("grid").performScrollToIndex(0)
+        compose.waitForIdle()
+        assertTrue(synchronized(cancelled) { cancelled.any(isNewest) })
+    }
+
+    @Test @Config(qualifiers = "w892dp-h412dp")
+    fun `a column change at SMALL keeps the top row's items in view`() {
+        // 2,000 photos a quarter of an hour apart, all in October.
+        val october = (1..2000L).map { item(it, newest.minus(Duration.ofMinutes(15 * (2000 - it)))) }
+        var width by mutableStateOf(412.dp)
+        compose.setContent {
+            Box(Modifier.width(width)) {
+                GridScreen(october, ZoomLevel.SMALL, labels, GridAnchor(MediaId.Local(1000), false), onAnchorChange = {}, onLevelChange = {}, onOpen = {})
+            }
+        }
+        val (narrow, _) = rowOf(october, 1000)
+        awaitTag(narrow)
+        compose.onNodeWithTag(narrow).assertIsDisplayed()
+        width = 892.dp
+        val (wide, _) = rowOf(october, 1000, columns = 32)
+        awaitTag(wide)
+        compose.waitForIdle()
+        compose.onNodeWithTag(wide).assertIsDisplayed()
     }
 
     /** Hosts the grid with its level in state, the way the activity does. */
