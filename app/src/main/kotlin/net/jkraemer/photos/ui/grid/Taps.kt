@@ -8,8 +8,8 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 
 /**
- * Reports a one-finger tap with where it went [down][onTap] and where it came
- * up. A finger that travels past the touch slop, a second finger, or a
+ * Reports a one-finger tap to [onTap] with where it went down and where it
+ * came up. A finger that travels past the touch slop, a second finger, or a
  * pointer some other gesture consumed (the grid scrolling) makes it no tap:
  * the grid scrolls only vertically, so nothing else would stop a sideways
  * drag from ending as a tap. The detector lives for the whole composition, so

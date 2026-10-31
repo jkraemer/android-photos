@@ -270,6 +270,20 @@ class GridScreenTest {
         assertEquals(MediaId.Local(14), opened)
     }
 
+    @Test fun `a drag past the touch slop that comes back to its cell opens nothing`() {
+        var opened: MediaId? = null
+        show(daily(20), onOpen = { opened = it })
+        val grid = compose.onNodeWithTag("grid").fetchSemanticsNode().boundsInRoot
+        val cell = centreOf("cell-14") - grid.topLeft
+        compose.onNodeWithTag("grid").performTouchInput {
+            down(cell)
+            moveBy(Offset(viewConfiguration.touchSlop * 2, 0f))
+            moveBy(Offset(-viewConfiguration.touchSlop * 2, 0f))
+            up()
+        }
+        assertEquals(null, opened)
+    }
+
     @Test fun `a cell is an image that accessibility services can open`() {
         var opened: MediaId? = null
         show(daily(20), onOpen = { opened = it })
