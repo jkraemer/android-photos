@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -165,20 +166,23 @@ fun GridScreen(
         val density = LocalDensity.current
         val cellPx = with(density) { (maxWidth / columns).roundToPx() }
         val thumbnailPx = thumbnailSizePx(cellPx)
-        // The width the grid lays a cell out at (some get one pixel more), known
-        // before layout so no cell's image waits for its constraints. Asking
-        // for more would make Coil's memory cache reject a sampled thumbnail
-        // smaller than that, and fetch it again.
-        val imagePx = with(density) { (constraints.maxWidth - level.gapDp.dp.roundToPx() * (columns - 1)) / columns }
-
         // A header reaches under the status bar, like a cover photo.
         val contentPadding = if (header == null) {
             WindowInsets.systemBars.asPaddingValues()
         } else {
             PaddingValues(bottom = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding())
         }
+        val layoutDirection = LocalLayoutDirection.current
         // Cells report their x after this padding (a navigation bar at the side); pointers include it.
-        val startPaddingPx = with(density) { contentPadding.calculateStartPadding(LocalLayoutDirection.current).roundToPx() }
+        val startPaddingPx = with(density) { contentPadding.calculateStartPadding(layoutDirection).roundToPx() }
+        val endPaddingPx = with(density) { contentPadding.calculateEndPadding(layoutDirection).roundToPx() }
+        // The width the grid lays a cell out at (some get one pixel more), known
+        // before layout so no cell's image waits for its constraints. Asking
+        // for more would make Coil's memory cache reject a sampled thumbnail
+        // smaller than that, and fetch it again.
+        val imagePx = with(density) {
+            (constraints.maxWidth - startPaddingPx - endPaddingPx - level.gapDp.dp.roundToPx() * (columns - 1)) / columns
+        }
 
         LaunchedEffect(current) {
             if (current == null) return@LaunchedEffect
