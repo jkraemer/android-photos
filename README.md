@@ -13,10 +13,10 @@ Organizing, albums and search are left to [Immich](https://immich.app).
 ## What it does
 
 **Library** — every photo and video in `DCIM/Camera/` (RAW files excluded;
-their JPEG shows). Pinch steps between 3, 5, 15 and 30 columns and keeps the
+their JPEG shows). Pinch steps between 3, 5 and 15 columns and keeps the
 photo under your fingers in place. At 3 and 5 columns a floating label names
-the day or month of the newest photo fully on screen; at 15 and 30 columns
-header rows mark each month or year.
+the day or month of the newest photo fully on screen; at 15 columns
+header rows mark each month.
 
 **Detail** — swipe between photos (older to the left), pinch or double-tap to
 zoom, tap to hide everything but the photo, swipe down to go back. The film

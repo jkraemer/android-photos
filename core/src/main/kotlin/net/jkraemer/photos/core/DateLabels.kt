@@ -5,7 +5,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
-/** A header's text: a month or year [name], and the [year] a month belongs to, shown subdued. */
+/** A header's text: a month's [name], and the [year] it belongs to, shown subdued. */
 data class Headline(val name: String, val year: String?)
 
 /** Every date string the app shows, formatted for the device [locale], on each photo's own clock or in [zone] when its offset is unknown. */
@@ -27,7 +27,7 @@ class DateLabels(val locale: Locale, val zone: ZoneId) {
         return when (level.dateContext) {
             DateContext.FLOATING_DAY -> day.format(at)
             DateContext.FLOATING_MONTH -> month.format(at)
-            DateContext.MONTH_HEADERS, DateContext.YEAR_HEADERS -> null
+            DateContext.MONTH_HEADERS -> null
         }
     }
 
@@ -36,7 +36,6 @@ class DateLabels(val locale: Locale, val zone: ZoneId) {
         val at = item.capturedAt(zone)
         return when (level.dateContext) {
             DateContext.MONTH_HEADERS -> Headline(shortMonth.format(at), year.format(at))
-            DateContext.YEAR_HEADERS -> Headline(year.format(at), null)
             DateContext.FLOATING_DAY, DateContext.FLOATING_MONTH -> null
         }
     }

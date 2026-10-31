@@ -151,13 +151,6 @@ class GridScreenTest {
         assertTrue("label at ${label.top}, grid at ${grid.top}", label.top - grid.top < 30f)
     }
 
-    @Test fun `TINY shows year headers`() {
-        show(daily(400), ZoomLevel.TINY)
-        compose.onNodeWithText("2026").assertIsDisplayed()
-        compose.onNodeWithText("2025").assertIsDisplayed()
-        compose.onNodeWithTag("floating-date").assertDoesNotExist()
-    }
-
     @Test fun `stays at the bottom when a new photo arrives`() {
         var items by mutableStateOf(daily(200))
         compose.setContent { GridScreen(items, ZoomLevel.LARGE, labels, bottom, onAnchorChange = {}, onLevelChange = {}, onOpen = {}) }
@@ -244,6 +237,13 @@ class GridScreenTest {
         pinch(centreOf("grid"), from = 40f, to = 180f)
         compose.waitForIdle()
         assertEquals(ZoomLevel.LARGE, level())
+    }
+
+    @Test fun `pinching out at SMALL stays SMALL`() {
+        val level = showZoomable(daily(200), ZoomLevel.SMALL)
+        pinch(centreOf("grid"), from = 180f, to = 60f)
+        compose.waitForIdle()
+        assertEquals(ZoomLevel.SMALL, level())
     }
 
     @Test fun `pinch keeps the item under the fingers visible`() {

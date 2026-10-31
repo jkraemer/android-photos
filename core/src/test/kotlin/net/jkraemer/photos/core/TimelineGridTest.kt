@@ -41,18 +41,6 @@ class TimelineGridTest {
             TimelineGrid(sepSepOct, ZoomLevel.SMALL, berlin).entries,
         )
 
-    @Test fun `TINY puts a header before each year`() {
-        val items = listOf(
-            item(1, Instant.parse("2025-12-10T12:00:00Z")),
-            item(2, Instant.parse("2026-01-10T12:00:00Z")),
-            item(3, Instant.parse("2026-02-10T12:00:00Z")),
-        )
-        assertEquals(
-            listOf(Header(0), Cell(0), Header(1), Cell(1), Cell(2)),
-            TimelineGrid(items, ZoomLevel.TINY, berlin).entries,
-        )
-    }
-
     @Test fun `month boundary follows the local zone`() {
         // 2026-10-31T23:30:00Z is 00:30 on 1 Nov in Berlin
         val items = listOf(

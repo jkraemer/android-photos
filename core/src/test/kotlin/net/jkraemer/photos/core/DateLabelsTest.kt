@@ -22,15 +22,11 @@ class DateLabelsTest {
         assertEquals("Oktober 2026", de.floating(ZoomLevel.MEDIUM, at))
     }
 
-    @Test fun `header levels do not float`() {
-        assertNull(uk.floating(ZoomLevel.SMALL, at))
-        assertNull(uk.floating(ZoomLevel.TINY, at))
-    }
+    @Test fun `SMALL does not float`() = assertNull(uk.floating(ZoomLevel.SMALL, at))
 
-    @Test fun `SMALL headers name the month short and its year, TINY the year`() {
+    @Test fun `SMALL headers name the month short and its year`() {
         assertEquals(Headline("Oct", "2026"), uk.header(ZoomLevel.SMALL, at))
         assertEquals(Headline("Okt", "2026"), de.header(ZoomLevel.SMALL, at))
-        assertEquals(Headline("2026", year = null), uk.header(ZoomLevel.TINY, at))
         assertNull(uk.header(ZoomLevel.LARGE, at))
     }
 

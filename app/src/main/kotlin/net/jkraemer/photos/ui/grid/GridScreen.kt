@@ -104,7 +104,7 @@ private class PinchFocus(val itemIndex: Int, val offsetY: Int)
  * through [onAnchorChange] as the user scrolls. A [header] scrolls with the
  * grid, full width above the first entry. With the caller's controls
  * [controlsHeight] tall under the status bar, the floating date sits below
- * them and month or year labels fade out before reaching them.
+ * them and month labels fade out before reaching them.
  */
 @Composable
 fun GridScreen(
@@ -212,7 +212,7 @@ fun GridScreen(
             if (header != null) {
                 item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") { header() }
             }
-            // A header is a near-empty row: it still starts its month or year on
+            // A header is a near-empty row: it still starts its month on
             // a new row, while its label floats over the photos below it and
             // sticks to the top until the next header takes over. The row is
             // 1dp, not 0: on the device a zero-height item draws the label's
@@ -277,7 +277,7 @@ fun GridScreen(
     }
 }
 
-/** A month or year headline; its half-transparent backing keeps it readable over the photos. */
+/** A month headline; its half-transparent backing keeps it readable over the photos. */
 @Composable
 private fun HeaderLabel(headline: Headline, modifier: Modifier = Modifier) {
     Box(modifier.padding(start = 4.dp, top = 4.dp)) {

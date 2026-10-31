@@ -3,7 +3,7 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 An iOS-style camera roll (`net.jkraemer.photos`): a vertical timeline grid of
-`DCIM/Camera/` with four pinch zoom levels, and a detail view with film strip,
+`DCIM/Camera/` with three pinch zoom levels, and a detail view with film strip,
 share and trash. Kotlin, Compose, minSdk 35.
 
 ## Commands

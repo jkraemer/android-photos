@@ -30,6 +30,8 @@ User-visible changes, in the spirit of [Keep a Changelog](https://keepachangelog
 ### Changed
 
 - Delete is offered only for photos that are only on the phone.
+- The 30-column zoom level is gone; 15 columns (with month headers) is now
+  the farthest. It was too slow to be useful with a whole Immich library.
 
 ### Fixed
 
