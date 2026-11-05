@@ -8,8 +8,10 @@ import java.time.YearMonth
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +41,13 @@ private const val CONCURRENT_REFINEMENTS = 2
  * and the months asked for longest ago are long scrolled past; each is asked for again once shown again.
  */
 private const val WAITING_REFINEMENTS = 6
+
+/**
+ * How long found checks wait to be stored while months are still being checked. The file holds every
+ * check, so storing it after each month would rewrite it hundreds of times in a first fling; a crash
+ * loses only checks that are asked again.
+ */
+private const val STORE_DELAY_MS = 2_000L
 
 /** The earliest and latest clocks a photo's own offset can follow, so a month's range covers all of its photos. */
 private val EARLIEST_OFFSET = ZoneOffset.ofHours(14)
@@ -78,6 +87,10 @@ class PhotoChecks(
     /** Counts the [clear]s, so a refinement asked for before one stores nothing; written under [lock]. */
     @Volatile private var generation = 0
 
+    /** Whether [stored] holds checks not written yet, and the write waiting for [STORE_DELAY_MS]. */
+    private var unwritten = false
+    private var storing: Job? = null
+
     /** Months being refined, each with the latest call made for it meanwhile, which runs next. */
     private val refining = mutableMapOf<YearMonth, Refinement?>()
 
@@ -109,6 +122,9 @@ class PhotoChecks(
     suspend fun clear() = withContext(NonCancellable) {
         lock.withLock {
             generation++
+            storing?.cancel()
+            storing = null
+            unwritten = false
             withContext(Dispatchers.IO) { checksFile().delete() }
             stored = null
             loaded = false
@@ -118,11 +134,12 @@ class PhotoChecks(
 
     /**
      * Checks [month]'s [picks] in the background and returns at once: the month's server photos without a
-     * check get their MIME types, then each pick not checked yet its OCR result. What was found is stored
-     * and emitted once, even when a request fails partway; the failure is logged and the rest is asked
-     * again by a later call. While [month] is being refined, the latest such call waits and runs after,
-     * since it usually brings picks recomputed from what the running one found. Other months wait their
-     * turn, the one asked for last first; beyond [WAITING_REFINEMENTS] the one asked for first is dropped.
+     * check get their MIME types, then each pick not checked yet its OCR result. What was found is emitted
+     * once, even when a request fails partway, and stored a little later, or once no month is left to
+     * check; the failure is logged and the rest is asked again by a later call. While [month] is being
+     * refined, the latest such call waits and runs after, since it usually brings picks recomputed from
+     * what the running one found. Other months wait their turn, the one asked for last first; beyond
+     * [WAITING_REFINEMENTS] the one asked for first is dropped.
      */
     fun refine(month: Month, picks: List<MediaItem>) {
         val key = month.yearMonth
@@ -157,6 +174,7 @@ class PhotoChecks(
                 synchronized(refining) { workers-- }
                 throw e
             }
+            if (synchronized(refining) { workers == 0 }) storeNow()
         }
     }
 
@@ -186,11 +204,33 @@ class PhotoChecks(
             // The client asks whichever server is connected, so answers since a switch came from another one.
             if (server() != serverUrl || call.generation != generation) return
             val checks = merged(checksOf(serverUrl), found)
-            val after = StoredChecks(serverUrl, checks)
-            withContext(Dispatchers.IO) { writeAtomically(checksFile(), checksToJson(after).toString(), TAG) }
-            stored = after
+            stored = StoredChecks(serverUrl, checks)
             _checks.value = checks
+            unwritten = true
+            if (storing == null) {
+                storing = scope.launch {
+                    delay(STORE_DELAY_MS)
+                    lock.withLock {
+                        storing = null
+                        storeUnwritten()
+                    }
+                }
+            }
         }
+    }
+
+    /** Writes the checks not written yet at once, rather than after [STORE_DELAY_MS]. */
+    private suspend fun storeNow() = lock.withLock {
+        storing?.cancel()
+        storing = null
+        storeUnwritten()
+    }
+
+    /** Writes [stored] if it holds checks not written yet; called under [lock]. */
+    private suspend fun storeUnwritten() {
+        val checks = stored?.takeIf { unwritten } ?: return
+        unwritten = false
+        withContext(Dispatchers.IO) { writeAtomically(checksFile(), checksToJson(checks).toString(), TAG) }
     }
 
     /** What the server says about [month] and [picks] beyond [known]; a failure keeps what came before it. */

@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -359,6 +360,29 @@ class PhotoChecksTest {
         assertEquals((1..2).map { YearMonth.of(2026, it) }.toSet(), asked.take(2).toSet())
         assertEquals((7..12).map { YearMonth.of(2026, it) }.toSet(), asked.drop(2).toSet())
         assertTrue(asked.toString(), asked.indexOf(YearMonth.of(2026, 12)) < asked.indexOf(YearMonth.of(2026, 7)))
+    }
+
+    @Test fun `checks are stored a little after they are found, and at once when no month is left to check`() = runBlocking {
+        val document = serverOnly("d")
+        val screenshot = serverOnly("s")
+        mimes += mapOf("d" to "image/jpeg", "s" to "image/png")
+        ocr["d"] = page()
+        holdOcr = true
+        val file = File(storeDir, "checks.json")
+
+        checks.refine(Month(october, listOf(document)), listOf(document))
+        assertTrue(held.await(10, TimeUnit.SECONDS))
+        // A screenshot needs no OCR, so September is checked while October waits for its answer.
+        checks.refine(Month(YearMonth.of(2026, 9), listOf(screenshot)), listOf(screenshot))
+        withTimeout(10_000) { checks.checks.first { MediaId.Remote("s") in it } }
+        assertFalse(file.exists())
+        withTimeout(10_000) { while (!file.exists()) delay(20) }
+        assertEquals(checks.checks.value, newChecks().apply { load() }.checks.value)
+
+        release.countDown()
+        withTimeout(10_000) { checks.checks.first { it[MediaId.Remote("d")]?.isDocument == true } }
+        // Well before the next write would be due.
+        withTimeout(1_000) { while (newChecks().apply { load() }.checks.value != checks.checks.value) delay(20) }
     }
 
     @Test fun `a load before the server is known loads once it is`() = runBlocking {
