@@ -217,6 +217,21 @@ class MonthScreenTest {
         assertEquals(6, october.second.size)
     }
 
+    @Test fun `a month is reported again when it comes back on screen`() {
+        val oct = YearMonth.of(2026, 10)
+        show(twoYears)
+        awaitTag("tile-${idOf(oct, 2)}")
+        compose.waitForIdle()
+        compose.onNodeWithTag("months").performScrollToKey("2025-06")
+        awaitTag("tile-${idOf(YearMonth.of(2025, 6), 2)}")
+        compose.waitForIdle()
+        compose.onNodeWithTag("months").performScrollToKey("2026-10")
+        awaitTag("tile-${idOf(oct, 2)}")
+        compose.waitForIdle()
+        // Its check may have been dropped while it was off screen.
+        assertEquals(2, shown.count { it.first.yearMonth == oct })
+    }
+
     @Test fun `a month is reported again when its picks change`() {
         val oct = YearMonth.of(2026, 10)
         var checks by mutableStateOf(emptyMap<MediaId, PhotoCheck>())

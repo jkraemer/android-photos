@@ -143,7 +143,8 @@ private fun collageOf(month: Month, checks: Map<MediaId, PhotoCheck>, zone: Zone
  * opens at [initialMonth], or with the newest month at the bottom. The list
  * is laid out from the bottom, so collages that change height as their picks
  * arrive or change keep the month at the bottom of the screen where it is.
- * [onShown] hears of each month on screen once per change of its picks;
+ * [onShown] hears of each month each time it comes on screen and once per
+ * change of its picks while there;
  * spreading two fingers asks [onPinchIn] for the month under them. What it
  * works out is kept in [cache].
  */
@@ -178,15 +179,18 @@ fun MonthScreen(
     LaunchedEffect(listState) {
         val reported = HashMap<YearMonth, Pair<Month, List<MediaItem>>>()
         snapshotFlow {
+            // Each month on screen, with its picks once they are worked out for the current checks.
             listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
                 val month = currentByKey[info.key] ?: return@mapNotNull null
-                cache[month.yearMonth]?.takeIf { it.isFor(month, currentChecks) }?.let { month to it.picks }
+                month to cache[month.yearMonth]?.takeIf { it.isFor(month, currentChecks) }?.picks
             }
         }.collect { visible ->
-            for (shown in visible) {
-                if (reported[shown.first.yearMonth] == shown) continue
-                reported[shown.first.yearMonth] = shown
-                reportShown(shown.first, shown.second)
+            // A month gone off screen is reported again when it comes back: its refinement may have been dropped.
+            reported.keys.retainAll(visible.mapTo(HashSet()) { it.first.yearMonth })
+            for ((month, picks) in visible) {
+                if (picks == null || reported[month.yearMonth] == month to picks) continue
+                reported[month.yearMonth] = month to picks
+                reportShown(month, picks)
             }
         }
     }

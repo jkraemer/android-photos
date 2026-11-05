@@ -3,6 +3,7 @@ package net.jkraemer.photos.immich
 import java.io.File
 import java.time.Instant
 import java.time.YearMonth
+import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -131,6 +132,10 @@ class PhotoChecksTest {
     private suspend fun settle() = withTimeout(10_000) { scope.coroutineContext.job.children.forEach { it.join() } }
 
     private fun requestsMade() = synchronized(this) { requests.toList() }
+
+    /** The months whose MIME types were asked for, in order; each range ends at noon UTC on the next month's first. */
+    private fun monthsAsked() = requestsMade().filter { it.startsWith("mimes ") }
+        .map { YearMonth.from(Instant.parse(it.split(" ")[2]).atZone(ZoneOffset.UTC)).minusMonths(1) }
 
     private fun logged() = ShadowLog.getLogsForTag("PhotoChecks").map { it.msg }
 
@@ -336,6 +341,24 @@ class PhotoChecksTest {
 
         assertEquals(4, requestsMade().count { it.startsWith("mimes") })
         assertEquals(2, mostInFlight)
+    }
+
+    @Test fun `the months asked for last are checked first, and those waiting longest are dropped`() = runBlocking {
+        mimes["x"] = "image/jpeg"
+        holdMimes = true
+        val months = (1..12).map { m -> Month(YearMonth.of(2026, m), listOf(serverOnly("m$m"))) }
+
+        months.take(2).forEach { checks.refine(it, it.items) }
+        withTimeout(10_000) { while (synchronized(this@PhotoChecksTest) { inFlight } < 2) delay(10) }
+        // A fling past ten more months while the first two are checked.
+        months.drop(2).forEach { checks.refine(it, it.items) }
+        release.countDown()
+        settle()
+
+        val asked = monthsAsked()
+        assertEquals((1..2).map { YearMonth.of(2026, it) }.toSet(), asked.take(2).toSet())
+        assertEquals((7..12).map { YearMonth.of(2026, it) }.toSet(), asked.drop(2).toSet())
+        assertTrue(asked.toString(), asked.indexOf(YearMonth.of(2026, 12)) < asked.indexOf(YearMonth.of(2026, 7)))
     }
 
     @Test fun `a load before the server is known loads once it is`() = runBlocking {

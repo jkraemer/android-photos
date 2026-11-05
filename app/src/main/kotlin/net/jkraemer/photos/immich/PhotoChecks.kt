@@ -15,8 +15,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.MediaId
@@ -35,6 +33,12 @@ private const val SCREENSHOT_MIME_TYPE = "image/png"
  * all at once that would be hundreds of requests together, which the server answers no sooner.
  */
 private const val CONCURRENT_REFINEMENTS = 2
+
+/**
+ * Months waiting to be refined, a few more than fit on screen. A fling asks for every month it passes,
+ * and the months asked for longest ago are long scrolled past; each is asked for again once shown again.
+ */
+private const val WAITING_REFINEMENTS = 6
 
 /** The earliest and latest clocks a photo's own offset can follow, so a month's range covers all of its photos. */
 private val EARLIEST_OFFSET = ZoneOffset.ofHours(14)
@@ -77,7 +81,11 @@ class PhotoChecks(
     /** Months being refined, each with the latest call made for it meanwhile, which runs next. */
     private val refining = mutableMapOf<YearMonth, Refinement?>()
 
-    private val asking = Semaphore(CONCURRENT_REFINEMENTS)
+    /** Months not being refined yet, the one asked for last at the end; guarded with [refining]. */
+    private val waiting = LinkedHashMap<YearMonth, Refinement>()
+
+    /** Coroutines refining months, at most [CONCURRENT_REFINEMENTS]; guarded with [refining]. */
+    private var workers = 0
 
     /**
      * Reads the stored checks, once the server is known: before, nothing tells whose they are, and a
@@ -113,7 +121,8 @@ class PhotoChecks(
      * check get their MIME types, then each pick not checked yet its OCR result. What was found is stored
      * and emitted once, even when a request fails partway; the failure is logged and the rest is asked
      * again by a later call. While [month] is being refined, the latest such call waits and runs after,
-     * since it usually brings picks recomputed from what the running one found.
+     * since it usually brings picks recomputed from what the running one found. Other months wait their
+     * turn, the one asked for last first; beyond [WAITING_REFINEMENTS] the one asked for first is dropped.
      */
     fun refine(month: Month, picks: List<MediaItem>) {
         val key = month.yearMonth
@@ -123,28 +132,55 @@ class PhotoChecks(
                 refining[key] = call
                 return
             }
-            refining[key] = null
+            waiting.remove(key)
+            waiting[key] = call
+            if (waiting.size > WAITING_REFINEMENTS) waiting.remove(waiting.keys.first())
+            if (workers == CONCURRENT_REFINEMENTS) return
+            workers++
         }
         scope.launch {
             try {
-                var next: Refinement? = call
-                while (next != null) {
-                    val current = next
-                    server()?.let { refineOnce(it, current) }
-                    // Taken and removed together, so a call made in between is never left waiting.
-                    next = synchronized(refining) { refining[key].also { if (it == null) refining -= key else refining[key] = null } }
+                while (true) {
+                    val next = synchronized(refining) {
+                        val latest = waiting.keys.lastOrNull()
+                        if (latest == null) {
+                            workers--
+                            null
+                        } else {
+                            refining[latest] = null
+                            waiting.remove(latest)
+                        }
+                    } ?: break
+                    refineMonth(next)
                 }
             } catch (e: Throwable) {
-                synchronized(refining) { refining -= key }
+                synchronized(refining) { workers-- }
                 throw e
             }
+        }
+    }
+
+    /** Refines [call]'s month, then again with each call made for it meanwhile. */
+    private suspend fun refineMonth(call: Refinement) {
+        val key = call.month.yearMonth
+        try {
+            var next: Refinement? = call
+            while (next != null) {
+                val current = next
+                server()?.let { refineOnce(it, current) }
+                // Taken and removed together, so a call made in between is never left waiting.
+                next = synchronized(refining) { refining[key].also { if (it == null) refining -= key else refining[key] = null } }
+            }
+        } catch (e: Throwable) {
+            synchronized(refining) { refining -= key }
+            throw e
         }
     }
 
     private suspend fun refineOnce(serverUrl: String, call: Refinement) {
         if (call.generation != generation) return
         load()
-        val found = asking.withPermit { asked(call.month, call.picks, lock.withLock { checksOf(serverUrl) }) }
+        val found = asked(call.month, call.picks, lock.withLock { checksOf(serverUrl) })
         if (found.isEmpty()) return
         lock.withLock {
             // The client asks whichever server is connected, so answers since a switch came from another one.
