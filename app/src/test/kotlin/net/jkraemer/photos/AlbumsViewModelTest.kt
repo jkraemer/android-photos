@@ -20,12 +20,15 @@ import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.FakeLocalFiles
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
+import net.jkraemer.photos.immich.PhotoChecks
 import net.jkraemer.photos.immich.TimelineRepository
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,6 +50,7 @@ class AlbumsViewModelTest {
     private lateinit var store: ConnectionStore
     private lateinit var storeDir: File
     private lateinit var timelineDir: File
+    private lateinit var checks: PhotoChecks
     private lateinit var viewModel: AlbumsViewModel
 
     private val otherServers = mutableListOf<MockWebServer>()
@@ -59,7 +63,8 @@ class AlbumsViewModelTest {
         val client = ImmichClient(OkHttpClient()) { connection.value }
         val repository = AlbumRepository(client, FakeLocalFiles(), storeDir, flowOf(ZoneOffset.UTC))
         val timeline = TimelineRepository(client, timelineDir) { connection.value?.serverUrl }
-        viewModel = AlbumsViewModel(repository, timeline, store, connection)
+        checks = PhotoChecks(client, timelineDir) { connection.value?.serverUrl }
+        viewModel = AlbumsViewModel(repository, timeline, checks, store, connection)
     }
 
     @After fun tearDown() {
@@ -76,6 +81,15 @@ class AlbumsViewModelTest {
     private fun storeTimeline() {
         timelineDir.mkdirs()
         timelineFile.writeText("{}")
+    }
+
+    /** Stores a check of one photo for [c]'s server and loads it. */
+    private fun loadChecks(c: ImmichConnection) = runBlocking {
+        timelineDir.mkdirs()
+        val check = JSONObject().put("id", MediaId.Remote("x").key).put("isScreenshot", true).put("isDocument", JSONObject.NULL)
+        File(timelineDir, "checks.json").writeText(JSONObject().put("serverUrl", c.serverUrl).put("checks", JSONArray().put(check)).toString())
+        checks.load()
+        assertEquals(setOf(MediaId.Remote("x")), checks.checks.value.keys)
     }
 
     private fun awaitConnection(c: ImmichConnection?) = runBlocking { withTimeout(10_000) { viewModel.connection.first { it == c } } }
@@ -175,6 +189,25 @@ class AlbumsViewModelTest {
         viewModel.save(moved)
         awaitConnection(moved)
         assertFalse(timelineFile.exists())
+    }
+
+    @Test fun `disconnect forgets the photo checks`() {
+        viewModel.save(working)
+        awaitConnection(working)
+        loadChecks(working)
+        viewModel.disconnect()
+        runBlocking { withTimeout(10_000) { checks.checks.first { it.isEmpty() } } }
+    }
+
+    @Test fun `saving another server forgets the photo checks`() {
+        viewModel.save(working)
+        awaitConnection(working)
+        loadChecks(working)
+        val other = fakeImmichServer().also { otherServers += it }
+        val moved = ImmichConnection(other.serverUrl(), "test-key")
+        viewModel.save(moved)
+        awaitConnection(moved)
+        assertEquals(emptyMap<MediaId, Any>(), checks.checks.value)
     }
 
     @Test fun `opens and closes an album`() {

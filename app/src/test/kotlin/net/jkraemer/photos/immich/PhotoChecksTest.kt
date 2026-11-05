@@ -243,6 +243,39 @@ class PhotoChecksTest {
         assertEquals(emptyMap<MediaId, PhotoCheck>(), restarted.checks.value)
     }
 
+    @Test fun `clear forgets the checks, in memory and stored`() = runBlocking {
+        val document = serverOnly("d")
+        mimes["d"] = "image/jpeg"
+        val month = Month(october, listOf(document))
+        checks.refine(month, listOf(document))
+        settle()
+
+        checks.clear()
+
+        assertEquals(emptyMap<MediaId, PhotoCheck>(), checks.checks.value)
+        assertFalse(File(storeDir, "checks.json").exists())
+        requests.clear()
+        checks.refine(month, listOf(document))
+        settle()
+        assertEquals(listOf("mimes 2026-09-30T10:00:00Z 2026-11-01T12:00:00Z", "ocr d"), requestsMade())
+    }
+
+    @Test fun `a refinement running across a clear stores nothing`() = runBlocking {
+        val document = serverOnly("d")
+        mimes["d"] = "image/jpeg"
+        ocr["d"] = page()
+        holdOcr = true
+
+        checks.refine(Month(october, listOf(document)), listOf(document))
+        assertTrue(held.await(10, TimeUnit.SECONDS))
+        checks.clear()
+        release.countDown()
+        settle()
+
+        assertEquals(emptyMap<MediaId, PhotoCheck>(), checks.checks.value)
+        assertFalse(File(storeDir, "checks.json").exists())
+    }
+
     @Test fun `a failed request is retried later`() = runBlocking {
         val photo = serverOnly("r1")
         val other = serverOnly("r3")

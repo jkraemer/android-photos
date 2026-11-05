@@ -167,7 +167,13 @@ class MainActivity : ComponentActivity() {
                             factory = viewModelFactory {
                                 initializer {
                                     val application = this[APPLICATION_KEY] as PhotosApplication
-                                    AlbumsViewModel(application.albumRepository, application.timelineRepository, application.connectionStore, application.connection)
+                                    AlbumsViewModel(
+                                        application.albumRepository,
+                                        application.timelineRepository,
+                                        application.photoChecks,
+                                        application.connectionStore,
+                                        application.connection,
+                                    )
                                 }
                             },
                         )

@@ -8,6 +8,7 @@ import java.time.YearMonth
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,8 +40,8 @@ private const val CONCURRENT_REFINEMENTS = 2
 private val EARLIEST_OFFSET = ZoneOffset.ofHours(14)
 private val LATEST_OFFSET = ZoneOffset.ofHours(-12)
 
-/** One call of [PhotoChecks.refine]. */
-private class Refinement(val month: Month, val picks: List<MediaItem>)
+/** One call of [PhotoChecks.refine], made while the checks were in their [generation]. */
+private class Refinement(val month: Month, val picks: List<MediaItem>, val generation: Int)
 
 /** [serverUrl]'s checks as stored. */
 private data class StoredChecks(val serverUrl: String, val checks: Map<MediaId, PhotoCheck>)
@@ -51,7 +52,8 @@ private data class StoredChecks(val serverUrl: String, val checks: Map<MediaId, 
  * MIME type comes from one search per month, a pick's text from its OCR result; a phone-only photo is
  * never asked about, its MIME type is known from the phone. [server] is the connected server's URL,
  * null without a connection. Checks belong to the server they came from: another server's are not
- * loaded, and a refinement whose server is switched while it runs stores nothing.
+ * loaded, and a refinement whose server is switched while it runs stores nothing; nor does one asked
+ * for before a [clear].
  */
 class PhotoChecks(
     private val client: ImmichClient,
@@ -68,6 +70,9 @@ class PhotoChecks(
     private val lock = Mutex()
     private var stored: StoredChecks? = null
     private var loaded = false
+
+    /** Counts the [clear]s, so a refinement asked for before one stores nothing; written under [lock]. */
+    @Volatile private var generation = 0
 
     /** Months being refined, each with the latest call made for it meanwhile, which runs next. */
     private val refining = mutableMapOf<YearMonth, Refinement?>()
@@ -90,6 +95,20 @@ class PhotoChecks(
     }
 
     /**
+     * Forgets every check, stored and in memory, as the timeline they go with is cleared. Refinements
+     * asked for before store nothing; the stored checks are read again once a server is known.
+     */
+    suspend fun clear() = withContext(NonCancellable) {
+        lock.withLock {
+            generation++
+            withContext(Dispatchers.IO) { checksFile().delete() }
+            stored = null
+            loaded = false
+            _checks.value = emptyMap()
+        }
+    }
+
+    /**
      * Checks [month]'s [picks] in the background and returns at once: the month's server photos without a
      * check get their MIME types, then each pick not checked yet its OCR result. What was found is stored
      * and emitted once, even when a request fails partway; the failure is logged and the rest is asked
@@ -98,19 +117,20 @@ class PhotoChecks(
      */
     fun refine(month: Month, picks: List<MediaItem>) {
         val key = month.yearMonth
+        val call = Refinement(month, picks, generation)
         synchronized(refining) {
             if (key in refining) {
-                refining[key] = Refinement(month, picks)
+                refining[key] = call
                 return
             }
             refining[key] = null
         }
         scope.launch {
             try {
-                var next: Refinement? = Refinement(month, picks)
+                var next: Refinement? = call
                 while (next != null) {
-                    val call = next
-                    server()?.let { refineOnce(it, call.month, call.picks) }
+                    val current = next
+                    server()?.let { refineOnce(it, current) }
                     // Taken and removed together, so a call made in between is never left waiting.
                     next = synchronized(refining) { refining[key].also { if (it == null) refining -= key else refining[key] = null } }
                 }
@@ -121,13 +141,14 @@ class PhotoChecks(
         }
     }
 
-    private suspend fun refineOnce(serverUrl: String, month: Month, picks: List<MediaItem>) {
+    private suspend fun refineOnce(serverUrl: String, call: Refinement) {
+        if (call.generation != generation) return
         load()
-        val found = asking.withPermit { asked(month, picks, lock.withLock { checksOf(serverUrl) }) }
+        val found = asking.withPermit { asked(call.month, call.picks, lock.withLock { checksOf(serverUrl) }) }
         if (found.isEmpty()) return
         lock.withLock {
             // The client asks whichever server is connected, so answers since a switch came from another one.
-            if (server() != serverUrl) return
+            if (server() != serverUrl || call.generation != generation) return
             val checks = merged(checksOf(serverUrl), found)
             val after = StoredChecks(serverUrl, checks)
             withContext(Dispatchers.IO) { writeAtomically(checksFile(), checksToJson(after).toString(), TAG) }

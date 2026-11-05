@@ -89,8 +89,9 @@ produces an unsigned APK.
   to 5 columns with its newest photo in the bottom row; a tap shows 3 columns
   with the photo centred (`GridAnchor.revealAt`). Albums stop at 5 columns. Picks are never
   stored: they are worked out again from the timeline and the stored checks.
-  `PhotoChecks` keeps `checks.json` in the timeline's store, so clearing the
-  timeline clears them, and reads it only once the server is known. A
+  `PhotoChecks` keeps `checks.json` in the timeline's store and reads it only
+  once the server is known; whoever clears the timeline clears the checks too
+  (`PhotoChecks.clear()`, which also forgets them in memory). A
   `MonthViewCache` held above the level switch keeps the months and
   collages worked out, so months seen before show at once after a pinch.
 - **`GridScreen` moves only on a changed `GridAnchor.revealRequest`.** The

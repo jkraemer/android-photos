@@ -19,16 +19,19 @@ import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.immich.AlbumRepository
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichConnection
+import net.jkraemer.photos.immich.PhotoChecks
 import net.jkraemer.photos.immich.TimelineRepository
 
 /**
  * The Albums side's state. [activeConnection] is the application's, which the
  * HTTP client reads on every request, so a connection saved here works at once.
- * [timeline] is the Library's server timeline, which goes with its server.
+ * [timeline] is the Library's server timeline and [checks] what the server told
+ * about its photos; both go with their server.
  */
 class AlbumsViewModel(
     private val repository: AlbumRepository,
     private val timeline: TimelineRepository,
+    private val checks: PhotoChecks,
     private val store: ConnectionStore,
     private val activeConnection: MutableStateFlow<ImmichConnection?>,
 ) : ViewModel() {
@@ -76,8 +79,8 @@ class AlbumsViewModel(
     }
 
     /**
-     * Stores [c] and loads its albums. Another server's stored albums and
-     * timeline are dropped first, so they never show as the new server's.
+     * Stores [c] and loads its albums. Another server's stored albums,
+     * timeline and checks are dropped first, so they never show as the new server's.
      */
     fun save(c: ImmichConnection) {
         val otherServer = activeConnection.value?.let { it.serverUrl != c.serverUrl } == true
@@ -86,7 +89,10 @@ class AlbumsViewModel(
         change {
             loading?.cancelAndJoin()
             albumLoading?.cancelAndJoin()
-            if (otherServer) timeline.clear()
+            if (otherServer) {
+                timeline.clear()
+                checks.clear()
+            }
             withContext(Dispatchers.IO) {
                 if (otherServer) repository.clear()
                 store.save(c)
@@ -96,7 +102,7 @@ class AlbumsViewModel(
     }
 
     /**
-     * Forgets the server, its stored albums and its timeline, so the Library
+     * Forgets the server, its stored albums, its timeline and its checks, so the Library
      * is the camera roll again. The connection goes at once, so no new load
      * can start; the running one is stopped before the clear, since it would
      * store its list again after it.
@@ -112,6 +118,7 @@ class AlbumsViewModel(
             albumLoading?.cancelAndJoin()
             withContext(Dispatchers.IO) { repository.clear() }
             timeline.clear()
+            checks.clear()
         }
     }
 
