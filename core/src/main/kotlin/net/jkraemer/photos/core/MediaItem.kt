@@ -33,6 +33,16 @@ sealed interface MediaId : Comparable<MediaId> {
     }
 }
 
+/** What the server's timeline knows of a photo without a further request; every part may be missing. */
+data class PhotoFacts(
+    /** Width over height. */
+    val ratio: Float?,
+    val city: String?,
+    val country: String?,
+    val isFavorite: Boolean,
+    val thumbhash: String?,
+)
+
 /** Where an item's file lives, once the server's view is known. */
 enum class Presence { PHONE_ONLY, PHONE_AND_SERVER, SERVER_ONLY }
 
@@ -51,6 +61,10 @@ data class MediaItem(
     val presence: Presence? = null,
     /** The number of assets in the stack this item leads, when it leads one. */
     val stackCount: Int? = null,
+    /** Server asset id of the same file, for a Local item that has one. */
+    val twinAssetId: String? = null,
+    /** From the server's timeline; null when the server does not list this item. */
+    val facts: PhotoFacts? = null,
 )
 
 /** A phone file may be trashed unless the server is known to hold a copy of it. */

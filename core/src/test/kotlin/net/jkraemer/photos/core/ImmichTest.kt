@@ -86,6 +86,12 @@ class ImmichTest {
         assertEquals(ZoneOffset.ofHours(8), albumItems(assets, emptyMap(), emptyMap(), ZoneOffset.UTC).single().utcOffset)
     }
 
+    @Test fun albumItemsCarryThePhotoFacts() {
+        val facts = PhotoFacts(1.5f, null, "Germany", false, null)
+        val assets = listOf(ImmichAsset("a", Instant.parse("2026-05-29T09:00:00Z"), isImage = true, durationMs = 0, facts = facts))
+        assertEquals(facts, albumItems(assets, emptyMap(), emptyMap(), ZoneOffset.UTC).single().facts)
+    }
+
     @Test fun `an album photo is on the phone only through a camera-roll twin`() {
         val t = Instant.parse("2026-05-29T09:00:00Z")
         val assets = listOf("a1", "a2", "a3").map { ImmichAsset(it, t, isImage = true, durationMs = 0) }

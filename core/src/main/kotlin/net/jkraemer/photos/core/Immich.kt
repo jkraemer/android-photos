@@ -29,6 +29,7 @@ data class ImmichAsset(
     val durationMs: Long,
     val utcOffset: ZoneOffset? = null,
     val stackCount: Int? = null,
+    val facts: PhotoFacts? = null,
 )
 
 /** What Immich knows about an asset's file and EXIF (from metadata search). */
@@ -121,6 +122,7 @@ fun ImmichAsset.toMediaItem(mimeType: String?, localTwin: Long?, presence: Prese
     utcOffset = utcOffset,
     presence = presence,
     stackCount = stackCount,
+    facts = facts,
 )
 
 /** The cover after [current] among [candidates] (album order), wrapping; [current] if it is the only one; null if none. */

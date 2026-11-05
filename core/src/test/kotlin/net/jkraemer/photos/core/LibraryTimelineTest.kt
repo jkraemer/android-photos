@@ -59,6 +59,19 @@ class LibraryTimelineTest {
     }
 
     @Test
+    fun `a twin takes its server asset's facts and id`() {
+        val facts = PhotoFacts(0.75f, "Dauin", "Philippines", true, "hash")
+        val result = merge(
+            listOf(item(1, at)),
+            server(listOf(asset("a").copy(facts = facts)), hits = listOf(hit("a", "IMG_1.jpg"))),
+            listOf(file(1, "IMG_1.jpg")),
+        )
+
+        assertEquals(facts, result.single().facts)
+        assertEquals("a", result.single().twinAssetId)
+    }
+
+    @Test
     fun `an uploaded camera-roll photo keeps its local id`() {
         val offset = ZoneOffset.ofHours(2)
         val result = merge(
@@ -68,7 +81,7 @@ class LibraryTimelineTest {
         )
 
         assertEquals(
-            listOf(item(1, at).copy(presence = Presence.PHONE_AND_SERVER, utcOffset = offset, stackCount = 3)),
+            listOf(item(1, at).copy(presence = Presence.PHONE_AND_SERVER, utcOffset = offset, stackCount = 3, twinAssetId = "a")),
             result,
         )
     }

@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import net.jkraemer.photos.core.MonthCount
+import net.jkraemer.photos.core.PhotoFacts
 import net.jkraemer.photos.core.ServerVersion
 import net.jkraemer.photos.media.ApiKeyInterceptor
 import okhttp3.OkHttpClient
@@ -81,6 +82,24 @@ class ImmichClientTest {
         val asset = client.albumAssets("album").single()
         assertNull(asset.utcOffset)
         assertNull(asset.stackCount)
+    }
+
+    @Test fun bucketCarriesPhotoFacts() = runBlocking {
+        respond("""[{"timeBucket":"2026-10-01","count":2}]""")
+        respond(
+            """{"id":["a","b"],"fileCreatedAt":["2026-10-26T10:03:06.256","2026-10-26T10:02:51"],
+            "isImage":[true,true],"duration":[null,null],"ratio":[0.753,null],"city":["Dauin",null],
+            "country":["Philippines",null],"isFavorite":[true,false],"thumbhash":["6AcGBQBJWXiICHinaHh2aKqvte95",null]}""",
+        )
+        val assets = client.albumAssets("album")
+        assertEquals(PhotoFacts(0.753f, "Dauin", "Philippines", true, "6AcGBQBJWXiICHinaHh2aKqvte95"), assets[0].facts)
+        assertEquals(PhotoFacts(null, null, null, false, null), assets[1].facts)
+    }
+
+    @Test fun bucketWithoutFactColumnsHasNoFacts() = runBlocking {
+        respond("""[{"timeBucket":"2026-10-01","count":1}]""")
+        respond("""{"id":["a"],"fileCreatedAt":["2026-10-26T10:02:51"],"isImage":[true],"duration":[null]}""")
+        assertNull(client.albumAssets("album").single().facts)
     }
 
     @Test fun albumAssetDetailsFollowsCursor() = runBlocking {

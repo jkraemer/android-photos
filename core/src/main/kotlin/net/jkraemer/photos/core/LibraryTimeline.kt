@@ -58,6 +58,8 @@ fun libraryItems(
             presence = Presence.PHONE_AND_SERVER,
             utcOffset = asset?.utcOffset ?: item.utcOffset,
             stackCount = asset?.stackCount ?: item.stackCount,
+            twinAssetId = hitId,
+            facts = asset?.facts ?: item.facts,
         )
     }
 

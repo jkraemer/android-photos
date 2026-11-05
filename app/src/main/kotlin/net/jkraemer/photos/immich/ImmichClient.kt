@@ -13,6 +13,7 @@ import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichAssetDetails
 import net.jkraemer.photos.core.ImmichSearchHit
 import net.jkraemer.photos.core.MonthCount
+import net.jkraemer.photos.core.PhotoFacts
 import net.jkraemer.photos.core.ServerVersion
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -241,6 +242,12 @@ private fun parseBucket(json: JSONObject): List<ImmichAsset> {
     val duration = json.getJSONArray("duration")
     val offsetHours = json.optJSONArray("localOffsetHours")
     val stack = json.optJSONArray("stack")
+    val ratio = json.optJSONArray("ratio")
+    val city = json.optJSONArray("city")
+    val country = json.optJSONArray("country")
+    val isFavorite = json.optJSONArray("isFavorite")
+    val thumbhash = json.optJSONArray("thumbhash")
+    val hasFacts = listOf(ratio, city, country, isFavorite, thumbhash).any { it != null }
     return (0 until ids.length()).map {
         ImmichAsset(
             id = ids.getString(it),
@@ -251,9 +258,18 @@ private fun parseBucket(json: JSONObject): List<ImmichAsset> {
                 ?.let { h -> ZoneOffset.ofTotalSeconds((h.getDouble(it) * 3600).roundToInt()) },
             // A stack entry is [primary asset id, asset count]; the count may arrive as a string.
             stackCount = stack?.optJSONArray(it)?.optString(1)?.toIntOrNull(),
+            facts = if (!hasFacts) null else PhotoFacts(
+                ratio = ratio?.takeUnless { r -> r.isNull(it) }?.getDouble(it)?.toFloat(),
+                city = city.stringAt(it),
+                country = country.stringAt(it),
+                isFavorite = isFavorite?.optBoolean(it, false) ?: false,
+                thumbhash = thumbhash.stringAt(it),
+            ),
         )
     }
 }
+
+private fun JSONArray?.stringAt(index: Int): String? = this?.takeUnless { it.isNull(index) }?.getString(index)
 
 private fun parseDetails(json: JSONObject): ImmichAssetDetails {
     val exif = json.optJSONObject("exifInfo") ?: JSONObject()
