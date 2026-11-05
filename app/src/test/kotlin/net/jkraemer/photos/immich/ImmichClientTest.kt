@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import net.jkraemer.photos.core.MonthCount
 import net.jkraemer.photos.core.PhotoFacts
 import net.jkraemer.photos.core.ServerVersion
+import net.jkraemer.photos.core.TextBox
 import net.jkraemer.photos.media.ApiKeyInterceptor
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -321,6 +322,39 @@ class ImmichClientTest {
         val filter = JSONObject(server.takeRequest().body.readUtf8()).getJSONObject("filter")
         assertEquals(".dng", filter.getJSONObject("originalFileName").getString("endsWith"))
         assertEquals("timeline", filter.getJSONObject("visibility").getString("eq"))
+    }
+
+    @Test fun textBoxesKeepVisibleBoxesAsCorners() = runBlocking {
+        respond(
+            """[{"id":"o1","assetId":"a","x1":0.1,"y1":0.2,"x2":0.5,"y2":0.2,"x3":0.5,"y3":0.3,"x4":0.1,"y4":0.3,
+                 "text":"Hello","isVisible":true,"boxScore":0.9,"textScore":0.8},
+                {"id":"o2","assetId":"a","x1":0,"y1":0,"x2":1,"y2":0,"x3":1,"y3":1,"x4":0,"y4":1,
+                 "text":"hidden","isVisible":false}]""",
+        )
+        val boxes = client.textBoxes("a")
+        assertEquals("/api/assets/a/ocr", server.takeRequest().path)
+        assertEquals(listOf(TextBox(listOf(0.1f, 0.5f, 0.5f, 0.1f), listOf(0.2f, 0.2f, 0.3f, 0.3f))), boxes)
+    }
+
+    @Test fun textBoxesOfAPhotoWithoutTextAreEmpty() = runBlocking {
+        respond("[]")
+        assertEquals(emptyList<TextBox>(), client.textBoxes("a"))
+    }
+
+    @Test fun mimeTypesAsksTheTimelineMonthWithoutExifAndFollowsTheCursor() = runBlocking {
+        respond(searchPage(listOf(searchItem("a", "A.png", "image/png")), next = "c1"))
+        respond(searchPage(listOf(searchItem("b", "B.jpg", "image/jpeg"))))
+        val types = client.mimeTypes(Instant.parse("2026-10-01T00:00:00Z"), Instant.parse("2026-11-01T00:00:00Z"))
+        assertEquals(mapOf("a" to "image/png", "b" to "image/jpeg"), types)
+        val first = server.takeRequest()
+        assertEquals("/api/search/metadata", first.path)
+        val body = JSONObject(first.body.readUtf8())
+        val filter = body.getJSONObject("filter")
+        assertEquals("2026-10-01T00:00:00Z", filter.getJSONObject("takenAt").getString("gte"))
+        assertEquals("2026-11-01T00:00:00Z", filter.getJSONObject("takenAt").getString("lt"))
+        assertEquals("timeline", filter.getJSONObject("visibility").getString("eq"))
+        assertFalse(body.getBoolean("withExif"))
+        assertEquals("c1", JSONObject(server.takeRequest().body.readUtf8()).getString("cursor"))
     }
 
     @Test fun stacksWithoutPermissionAreNone() = runBlocking {

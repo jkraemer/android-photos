@@ -15,6 +15,7 @@ import net.jkraemer.photos.core.ImmichSearchHit
 import net.jkraemer.photos.core.MonthCount
 import net.jkraemer.photos.core.PhotoFacts
 import net.jkraemer.photos.core.ServerVersion
+import net.jkraemer.photos.core.TextBox
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -142,6 +143,26 @@ class ImmichClient(private val http: Call.Factory, private val connection: () ->
             ::parseDetails,
         ).filter { it.mimeType == "image/dng" }.map { it.id }.toSet()
 
+    /** The visible text boxes Immich's OCR found in the photo, as normalised corners. */
+    suspend fun textBoxes(assetId: String): List<TextBox> = getJson("/api/assets/$assetId/ocr") { body ->
+        JSONArray(body).objects().filter { it.getBoolean("isVisible") }.map {
+            TextBox(
+                x = (1..4).map { corner -> it.getDouble("x$corner").toFloat() },
+                y = (1..4).map { corner -> it.getDouble("y$corner").toFloat() },
+            )
+        }
+    }
+
+    /** Asset id to MIME type of the timeline's assets taken from [from] up to [to]. */
+    suspend fun mimeTypes(from: Instant, to: Instant): Map<String, String> =
+        searchAll(
+            JSONObject()
+                .put("takenAt", JSONObject().put("gte", from.toString()).put("lt", to.toString()))
+                .put("visibility", JSONObject().put("eq", "timeline")),
+            parse = { it.getString("id") to it.getString("originalMimeType") },
+            withExif = false,
+        ).toMap()
+
     /** Hidden stack member id to the stack's primary id; empty when the key may not read stacks. */
     suspend fun stacks(): Map<String, String> = withContext(Dispatchers.IO) {
         http.newCall(get(requireConnection(), "/api/stacks")).execute().use { response ->
@@ -182,12 +203,12 @@ class ImmichClient(private val http: Call.Factory, private val connection: () ->
     private suspend fun <T> getJson(path: String, parse: (String) -> T): T =
         send(get(requireConnection(), path), parse)
 
-    /** Pages through metadata search with [filter] and `withExif`, mapping every item with [parse]. */
-    private suspend fun <T> searchAll(filter: JSONObject, parse: (JSONObject) -> T): List<T> {
+    /** Pages through metadata search with [filter], asking for EXIF if [withExif], mapping every item with [parse]. */
+    private suspend fun <T> searchAll(filter: JSONObject, parse: (JSONObject) -> T, withExif: Boolean = true): List<T> {
         val results = mutableListOf<T>()
         var cursor: String? = null
         do {
-            val request = JSONObject().put("filter", filter).put("withExif", true).put("size", SEARCH_PAGE_SIZE)
+            val request = JSONObject().put("filter", filter).put("withExif", withExif).put("size", SEARCH_PAGE_SIZE)
             cursor?.let { request.put("cursor", it) }
             val (items, next) = send(post("/api/search/metadata", request.toString())) { body ->
                 val page = JSONObject(body).getJSONObject("assets")
