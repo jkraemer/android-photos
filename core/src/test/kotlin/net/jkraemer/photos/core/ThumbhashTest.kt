@@ -59,7 +59,7 @@ class ThumbhashTest {
     @Test fun `distance compares images of different shapes`() {
         val portrait = decodeThumbhash(real)!!
         val flat = decodeThumbhash(flatHash(l = 30, p = 60, q = 10))!!
-        assertNotEquals(portrait.width, flat.width * 2)
+        assertNotEquals(portrait.width, flat.width)
         assertTrue(thumbhashDistance(portrait, flat) > 0f)
     }
 
