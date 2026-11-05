@@ -565,4 +565,45 @@ class TimelineRepositoryTest {
 
         assertNull(reread.timeline.value)
     }
+
+    /** Rewrites every stored month the way a store from before photo facts holds it: assets without `facts`. */
+    private fun storeWithoutFacts() {
+        storeDir.listFiles { file -> file.name.startsWith("month-") }!!.forEach { file ->
+            val month = JSONObject(file.readText())
+            val assets = month.getJSONArray("assets")
+            for (i in 0 until assets.length()) assets.getJSONObject(i).remove("facts")
+            file.writeText(month.toString())
+        }
+    }
+
+    @Test fun `a stored timeline from before photo facts is loaded fresh`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        storeWithoutFacts()
+
+        val reread = newRepository()
+        reread.load()
+        assertNull(reread.timeline.value)
+
+        requests.clear()
+        reread.refresh(emptySet())
+        assertEquals(
+            listOf("overview", "dngs", "month 2026-10-01 -", "month 2026-09-01 -", "stacks"),
+            requests,
+        )
+        assertEquals(listOf("a", "b", "c", "raw"), reread.timeline.value!!.assets.map { it.id })
+    }
+
+    @Test fun `a stored timeline with facts is kept`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+
+        val reread = newRepository()
+        reread.load()
+        assertEquals(repository.timeline.value, reread.timeline.value)
+
+        requests.clear()
+        reread.refresh(emptySet())
+        assertEquals(listOf("overview", "changed", "stacks"), requests)
+    }
 }
