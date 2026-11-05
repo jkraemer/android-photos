@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.MediaId
@@ -27,9 +29,18 @@ import org.json.JSONObject
 private const val TAG = "PhotoChecks"
 private const val SCREENSHOT_MIME_TYPE = "image/png"
 
+/**
+ * Months asking the server at once. A first fling through the months asks for every month it passes;
+ * all at once that would be hundreds of requests together, which the server answers no sooner.
+ */
+private const val CONCURRENT_REFINEMENTS = 2
+
 /** The earliest and latest clocks a photo's own offset can follow, so a month's range covers all of its photos. */
 private val EARLIEST_OFFSET = ZoneOffset.ofHours(14)
 private val LATEST_OFFSET = ZoneOffset.ofHours(-12)
+
+/** One call of [PhotoChecks.refine]. */
+private class Refinement(val month: Month, val picks: List<MediaItem>)
 
 /** [serverUrl]'s checks as stored. */
 private data class StoredChecks(val serverUrl: String, val checks: Map<MediaId, PhotoCheck>)
@@ -58,8 +69,10 @@ class PhotoChecks(
     private var stored: StoredChecks? = null
     private var loaded = false
 
-    /** Months being refined; a refinement asked for one of them meanwhile is dropped. */
-    private val refining = mutableSetOf<YearMonth>()
+    /** Months being refined, each with the latest call made for it meanwhile, which runs next. */
+    private val refining = mutableMapOf<YearMonth, Refinement?>()
+
+    private val asking = Semaphore(CONCURRENT_REFINEMENTS)
 
     /** Reads the stored checks, once; another server's count as nothing stored. */
     suspend fun load() {
@@ -76,22 +89,51 @@ class PhotoChecks(
      * Checks [month]'s [picks] in the background and returns at once: the month's server photos without a
      * check get their MIME types, then each pick not checked yet its OCR result. What was found is stored
      * and emitted once, even when a request fails partway; the failure is logged and the rest is asked
-     * again by a later call. Returns without doing anything while [month] is being refined already.
+     * again by a later call. While [month] is being refined, the latest such call waits and runs after,
+     * since it usually brings picks recomputed from what the running one found.
      */
     fun refine(month: Month, picks: List<MediaItem>) {
-        synchronized(refining) { if (!refining.add(month.yearMonth)) return }
+        val key = month.yearMonth
+        synchronized(refining) {
+            if (key in refining) {
+                refining[key] = Refinement(month, picks)
+                return
+            }
+            refining[key] = null
+        }
         scope.launch {
             try {
-                server()?.let { refineOnce(it, month, picks) }
-            } finally {
-                synchronized(refining) { refining -= month.yearMonth }
+                var next: Refinement? = Refinement(month, picks)
+                while (next != null) {
+                    val call = next
+                    server()?.let { refineOnce(it, call.month, call.picks) }
+                    // Taken and removed together, so a call made in between is never left waiting.
+                    next = synchronized(refining) { refining[key].also { if (it == null) refining -= key else refining[key] = null } }
+                }
+            } catch (e: Throwable) {
+                synchronized(refining) { refining -= key }
+                throw e
             }
         }
     }
 
     private suspend fun refineOnce(serverUrl: String, month: Month, picks: List<MediaItem>) {
         load()
-        val known = lock.withLock { checksOf(serverUrl) }
+        val found = asking.withPermit { asked(month, picks, lock.withLock { checksOf(serverUrl) }) }
+        if (found.isEmpty()) return
+        lock.withLock {
+            // The client asks whichever server is connected, so answers since a switch came from another one.
+            if (server() != serverUrl) return
+            val checks = merged(checksOf(serverUrl), found)
+            val after = StoredChecks(serverUrl, checks)
+            withContext(Dispatchers.IO) { writeAtomically(checksFile(), checksToJson(after).toString(), TAG) }
+            stored = after
+            _checks.value = checks
+        }
+    }
+
+    /** What the server says about [month] and [picks] beyond [known]; a failure keeps what came before it. */
+    private suspend fun asked(month: Month, picks: List<MediaItem>, known: Map<MediaId, PhotoCheck>): Map<MediaId, PhotoCheck> {
         val found = mutableMapOf<MediaId, PhotoCheck>()
         try {
             if (month.items.any { it.id is MediaId.Remote && it.id !in known }) {
@@ -111,16 +153,7 @@ class PhotoChecks(
         } catch (e: IOException) {
             Log.i(TAG, "Checking ${month.yearMonth} failed, trying again later: $e")
         }
-        if (found.isEmpty()) return
-        lock.withLock {
-            // The client asks whichever server is connected, so answers since a switch came from another one.
-            if (server() != serverUrl) return
-            val checks = merged(checksOf(serverUrl), found)
-            val after = StoredChecks(serverUrl, checks)
-            withContext(Dispatchers.IO) { writeAtomically(checksFile(), checksToJson(after).toString(), TAG) }
-            stored = after
-            _checks.value = checks
-        }
+        return found
     }
 
     private fun checksOf(serverUrl: String) = stored?.takeIf { it.serverUrl == serverUrl }?.checks.orEmpty()

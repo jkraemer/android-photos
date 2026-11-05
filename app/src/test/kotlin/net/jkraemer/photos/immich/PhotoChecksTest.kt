@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -44,7 +46,7 @@ class PhotoChecksTest {
     private lateinit var client: ImmichClient
     private lateinit var serverUrl: String
     /** The server the checks belong to; a test may switch it without the client noticing. */
-    private var connectedServer: String? = null
+    @Volatile private var connectedServer: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var checks: PhotoChecks
 
@@ -52,10 +54,14 @@ class PhotoChecksTest {
     private val mimes = mutableMapOf<String, String>()
     private val ocr = mutableMapOf<String, String>()
     private val failingOcr = mutableSetOf<String>()
-    private var holdMimes = false
-    private var holdOcr = false
+    @Volatile private var holdMimes = false
+    @Volatile private var holdOcr = false
     private val held = CountDownLatch(1)
     private val release = CountDownLatch(1)
+
+    /** Requests being answered now, and the most there ever were at once. */
+    private var inFlight = 0
+    private var mostInFlight = 0
 
     /** Requests in order: `mimes <gte> <lt>` and `ocr <asset id>`. */
     private val requests = mutableListOf<String>()
@@ -75,12 +81,22 @@ class PhotoChecksTest {
 
     @After fun stop() {
         release.countDown()
+        scope.cancel()
         runCatching { server.shutdown() }
     }
 
     private fun newChecks() = PhotoChecks(client, storeDir, scope) { connectedServer }
 
     private fun answer(request: RecordedRequest): MockResponse {
+        synchronized(this) { mostInFlight = maxOf(mostInFlight, ++inFlight) }
+        try {
+            return answered(request)
+        } finally {
+            synchronized(this) { inFlight-- }
+        }
+    }
+
+    private fun answered(request: RecordedRequest): MockResponse {
         val path = request.path!!
         return when {
             path == "/api/search/metadata" -> {
@@ -250,6 +266,43 @@ class PhotoChecksTest {
         assertEquals(listOf("ocr r1", "ocr r3"), requestsMade())
         assertEquals(PhotoCheck(isScreenshot = false, isDocument = false), checks.checks.value[MediaId.Remote("r1")])
         assertEquals(1, logged().size)
+    }
+
+    @Test fun `a call for a month being checked runs once that check ends`() = runBlocking {
+        val first = serverOnly("a")
+        val replacement = serverOnly("b")
+        mimes += mapOf("a" to "image/jpeg", "b" to "image/jpeg")
+        ocr["a"] = page()
+        ocr["b"] = page()
+        val month = Month(october, listOf(first, replacement))
+        holdOcr = true
+
+        checks.refine(month, listOf(first))
+        assertTrue(held.await(10, TimeUnit.SECONDS))
+        // The picks recomputed after the first turned out to be a document.
+        checks.refine(month, listOf(replacement))
+        release.countDown()
+        settle()
+
+        assertEquals(listOf("mimes 2026-09-30T10:00:00Z 2026-11-01T12:00:00Z", "ocr a", "ocr b"), requestsMade())
+        assertEquals(PhotoCheck(isScreenshot = false, isDocument = true), checks.checks.value[MediaId.Remote("b")])
+    }
+
+    @Test fun `only a few months are checked at once`() = runBlocking {
+        mimes["x"] = "image/jpeg"
+        holdMimes = true
+        val months = (6..9).map { m -> Month(YearMonth.of(2026, m), listOf(serverOnly("m$m"))) }
+
+        months.forEach { checks.refine(it, it.items) }
+        withTimeout(10_000) { while (synchronized(this@PhotoChecksTest) { inFlight } < 2) delay(10) }
+        // Time for a third request to arrive, were it let through.
+        delay(300)
+        assertEquals(2, synchronized(this@PhotoChecksTest) { inFlight })
+        release.countDown()
+        settle()
+
+        assertEquals(4, requestsMade().count { it.startsWith("mimes") })
+        assertEquals(2, mostInFlight)
     }
 
     @Test fun `checks stored for another server are not loaded`() = runBlocking {
