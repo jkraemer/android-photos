@@ -80,15 +80,15 @@ class PhotosViewModelTest {
         assertEquals(YearMonth.of(2026, 10), viewModel.monthsAt.value)
     }
 
-    @Test fun `leaving the month view shows 5 columns at the month's newest photo`() {
+    @Test fun `leaving the month view shows 5 columns with the month's newest photo in the bottom row`() {
         val viewModel = PhotosViewModel(FakeMediaRepository(twoMonths))
         viewModel.showMonths(MediaId.Local(4))
         viewModel.fromMonths(YearMonth.of(2026, 9))
         assertEquals(ZoomLevel.MEDIUM, viewModel.zoomLevel.value)
-        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false, revealRequest = 1), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false, revealRequest = 1, revealAt = RevealAt.BOTTOM), viewModel.gridAnchor.value)
         // The newest month's newest photo is the bottom, which new photos then follow.
         viewModel.fromMonths(YearMonth.of(2026, 10))
-        assertEquals(GridAnchor(MediaId.Local(4), pinnedToBottom = true, revealRequest = 2), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(MediaId.Local(4), pinnedToBottom = true, revealRequest = 2, revealAt = RevealAt.BOTTOM), viewModel.gridAnchor.value)
     }
 
     @Test fun `a photo tapped in the month view shows centred at 3 columns`() {
@@ -96,7 +96,7 @@ class PhotosViewModelTest {
         viewModel.showMonths(MediaId.Local(4))
         viewModel.openFromMonths(MediaId.Local(2))
         assertEquals(ZoomLevel.LARGE, viewModel.zoomLevel.value)
-        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false, revealRequest = 1, centred = true), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false, revealRequest = 1, revealAt = RevealAt.CENTRE), viewModel.gridAnchor.value)
         assertEquals(null, viewModel.openItemId.value)
     }
 

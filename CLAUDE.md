@@ -86,8 +86,8 @@ produces an unsigned APK.
   never given `MONTHS`: closing the fingers at 5 columns hands `onShowMonths`
   the photo under them, and `LibraryScreen` shows `MonthScreen` at that
   photo's month (`initialMonth`, read once). Spreading over a month returns
-  to 5 columns at its newest photo; a tap shows 3 columns with the photo
-  centred (`GridAnchor.centred`). Albums stop at 5 columns. Picks are never
+  to 5 columns with its newest photo in the bottom row; a tap shows 3 columns
+  with the photo centred (`GridAnchor.revealAt`). Albums stop at 5 columns. Picks are never
   stored: they are worked out again from the timeline and the stored checks.
   `PhotoChecks` keeps `checks.json` in the timeline's store, so clearing the
   timeline clears them, and reads it only once the server is known. A

@@ -280,6 +280,12 @@ class MainActivityTest {
         return level!!
     }
 
+    private fun monthsAt(scenario: ActivityScenario<MainActivity>): YearMonth? {
+        var month: YearMonth? = null
+        scenario.onActivity { month = ViewModelProvider(it)[PhotosViewModel::class.java].monthsAt.value }
+        return month
+    }
+
     @Test fun `past 5 columns the library shows its months, and comes back to the month or photo picked there`() {
         useFakeImages()
         Robolectric.setupContentProvider(ManyPhotosMediaProvider::class.java, MediaStore.AUTHORITY)
@@ -302,17 +308,23 @@ class MainActivityTest {
             compose.onNodeWithTag("month-$month").assertIsDisplayed()
             compose.onNodeWithTag("month-${monthOf(1)}").assertDoesNotExist()
 
-            // Spreading the fingers over it shows 5 columns at its newest photo.
+            // Spreading the fingers over it shows the month at 5 columns, its newest photo in the bottom row.
             pinch("months", boundsOf("month-$month").center, from = 40f, to = 150f)
             val newestOfMonth = (1L..300L).first { monthOf(it) == month }
             awaitTag("cell-$newestOfMonth")
             compose.waitForIdle()
             assertEquals(ZoomLevel.MEDIUM, zoomLevel(scenario))
-            compose.onNodeWithTag("cell-$newestOfMonth").assertIsDisplayed()
+            assertEquals(boundsOf("grid").bottom, boundsOf("cell-$newestOfMonth").bottom, 1f)
+            // A month of photos a day apart is six rows, less than a screen: all of it shows above that row's bottom.
+            val oldestOfMonth = (1L..300L).last { monthOf(it) == month }
+            compose.onNodeWithTag("cell-$oldestOfMonth").assertIsDisplayed()
+
+            // Closing the fingers again at the screen's middle comes back to the same month.
+            pinch("grid", boundsOf("grid").center, from = 180f, to = 60f)
+            awaitTag("month-$month")
+            assertEquals(month, monthsAt(scenario))
 
             // A photo tapped there shows at 3 columns, its row about the screen's centre.
-            pinch("grid", boundsOf("cell-$newestOfMonth").center, from = 180f, to = 60f)
-            awaitTag("month-$month")
             compose.waitUntil(10_000) { (1L..300L).any { monthOf(it) == month && exists("tile-$it") } }
             val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
             val tapped = (1L..300L).first { id ->

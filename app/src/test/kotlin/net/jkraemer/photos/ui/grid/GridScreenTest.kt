@@ -42,6 +42,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import net.jkraemer.photos.GridAnchor
+import net.jkraemer.photos.RevealAt
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
@@ -449,13 +450,13 @@ class GridScreenTest {
             GridScreen(daily(200), ZoomLevel.LARGE, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = {})
         }
         awaitGrid()
-        anchor = GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false, revealRequest = 1, centred = true)
+        anchor = GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false, revealRequest = 1, revealAt = RevealAt.CENTRE)
         compose.waitForIdle()
         assertEquals(0f, offCentre("cell-100"), largeRow)
     }
 
     @Test fun `a grid opening at a centred anchor shows the item at the vertical centre`() {
-        show(daily(200), anchor = GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false, centred = true))
+        show(daily(200), anchor = GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false, revealAt = RevealAt.CENTRE))
         compose.waitForIdle()
         assertEquals(0f, offCentre("cell-100"), largeRow)
     }
@@ -466,12 +467,31 @@ class GridScreenTest {
             GridScreen(daily(200), ZoomLevel.LARGE, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = {})
         }
         awaitGrid()
-        anchor = GridAnchor(itemId = MediaId.Local(1), pinnedToBottom = false, revealRequest = 1, centred = true)
+        anchor = GridAnchor(itemId = MediaId.Local(1), pinnedToBottom = false, revealRequest = 1, revealAt = RevealAt.CENTRE)
         compose.waitForIdle()
         assertEquals(topOf("grid"), topOf("cell-1"), 1f)
-        anchor = GridAnchor(itemId = MediaId.Local(200), pinnedToBottom = false, revealRequest = 2, centred = true)
+        anchor = GridAnchor(itemId = MediaId.Local(200), pinnedToBottom = false, revealRequest = 2, revealAt = RevealAt.CENTRE)
         compose.waitForIdle()
         assertEquals(bottomOf("grid"), bottomOf("cell-200"), 1f)
+    }
+
+    @Test fun `a reveal at the bottom puts the item's row at the bottom edge`() {
+        var anchor by mutableStateOf(bottom)
+        compose.setContent {
+            GridScreen(daily(200), ZoomLevel.LARGE, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = {})
+        }
+        awaitGrid()
+        anchor = GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false, revealRequest = 1, revealAt = RevealAt.BOTTOM)
+        compose.waitForIdle()
+        assertEquals(bottomOf("grid"), bottomOf("cell-100"), 1f)
+    }
+
+    @Test fun `a grid opening at a bottom anchor shows the item's row at the bottom edge, its day floating`() {
+        // Item 102 ends its row, so it is the newest photo fully on screen.
+        show(daily(200), anchor = GridAnchor(itemId = MediaId.Local(102), pinnedToBottom = false, revealAt = RevealAt.BOTTOM))
+        compose.waitForIdle()
+        assertEquals(bottomOf("grid"), bottomOf("cell-102"), 1f)
+        compose.onNodeWithTag("floating-date").assertTextEquals(labels.floating(ZoomLevel.LARGE, daily(200)[101])!!)
     }
 
     @Test fun `an echo of an earlier report does not move the grid`() {

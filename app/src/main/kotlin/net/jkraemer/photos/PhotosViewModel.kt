@@ -21,10 +21,22 @@ import net.jkraemer.photos.media.MediaRepository
  * [pinnedToBottom] (the launch position and "following new photos").
  * The caller increments [revealRequest] when the grid must bring the anchor
  * on screen; the grid's own reports carry it unchanged, so an anchor handed
- * back from a report never moves the grid. A [centred] anchor is brought to
- * the vertical centre, as far as the grid's ends allow.
+ * back from a report never moves the grid. [revealAt] says where a revealed
+ * item's row lands.
  */
-data class GridAnchor(val itemId: MediaId?, val pinnedToBottom: Boolean, val revealRequest: Int = 0, val centred: Boolean = false)
+data class GridAnchor(
+    val itemId: MediaId?,
+    val pinnedToBottom: Boolean,
+    val revealRequest: Int = 0,
+    val revealAt: RevealAt = RevealAt.ON_SCREEN,
+)
+
+/**
+ * Where a revealed item's row lands: anywhere on screen (left where it is if
+ * it is fully there), at the vertical centre, or at the bottom edge, as far as
+ * the grid's ends allow.
+ */
+enum class RevealAt { ON_SCREEN, CENTRE, BOTTOM }
 
 /** Screen state that has to survive rotation. */
 class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
@@ -57,18 +69,21 @@ class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
         _zoomLevel.value = ZoomLevel.MONTHS
     }
 
-    /** Leaves the month view for [ZoomLevel.MEDIUM] at [month]'s newest photo. */
+    /**
+     * Leaves the month view for [ZoomLevel.MEDIUM] with [month]'s newest photo in the bottom row, so the
+     * month fills the screen above it and the floating date names it.
+     */
     fun fromMonths(month: YearMonth) {
         val timeline = timeline.value
         val newestOfMonth = timeline?.items?.lastOrNull { YearMonth.from(it.capturedAt(timeline.zone)) == month }?.id
         _zoomLevel.value = ZoomLevel.MEDIUM
-        revealInGrid(newestOfMonth)
+        revealInGrid(newestOfMonth, RevealAt.BOTTOM)
     }
 
     /** Leaves the month view for [ZoomLevel.LARGE] with the photo [id] tapped there at the grid's vertical centre. */
     fun openFromMonths(id: MediaId) {
         _zoomLevel.value = ZoomLevel.LARGE
-        revealInGrid(id, centred = true)
+        revealInGrid(id, RevealAt.CENTRE)
     }
 
     fun open(id: MediaId) {
@@ -82,13 +97,13 @@ class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
     }
 
     /** Moves the grid to [itemId] as a new reveal request; the newest item, or none, pins it to the bottom. */
-    private fun revealInGrid(itemId: MediaId?, centred: Boolean = false) {
+    private fun revealInGrid(itemId: MediaId?, revealAt: RevealAt = RevealAt.ON_SCREEN) {
         val newest = timeline.value?.items?.lastOrNull()?.id
         _gridAnchor.value = GridAnchor(
             itemId,
             pinnedToBottom = itemId == null || itemId == newest,
             revealRequest = _gridAnchor.value.revealRequest + 1,
-            centred = centred,
+            revealAt = revealAt,
         )
     }
 

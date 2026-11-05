@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import net.jkraemer.photos.GridAnchor
+import net.jkraemer.photos.RevealAt
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
@@ -366,12 +367,12 @@ private suspend fun positionGrid(state: LazyGridState, model: GridModel, firstEn
     if (!model.isFirst) return
     val anchorIndex = model.items.indexOfFirst { it.id == anchor.itemId }
     if (anchorIndex < 0) return
-    if (anchor.centred) centre(state, firstEntry + anchorIndex) else state.scrollToItem(firstEntry + anchorIndex)
+    if (anchor.revealAt == RevealAt.ON_SCREEN) state.scrollToItem(firstEntry + anchorIndex) else place(state, firstEntry + anchorIndex, anchor.revealAt)
 }
 
 /**
  * Brings an anchor set from outside (e.g. the item last viewed in detail) on
- * screen if it is not, or to the vertical centre if it is [GridAnchor.centred].
+ * screen if it is not, or where its [GridAnchor.revealAt] says.
  */
 private suspend fun revealAnchor(state: LazyGridState, model: GridModel, firstEntry: Int, anchor: GridAnchor) {
     if (anchor.pinnedToBottom) {
@@ -381,8 +382,8 @@ private suspend fun revealAnchor(state: LazyGridState, model: GridModel, firstEn
     val itemIndex = model.items.indexOfFirst { it.id == anchor.itemId }
     if (itemIndex < 0) return
     val index = firstEntry + itemIndex
-    if (anchor.centred) {
-        centre(state, index)
+    if (anchor.revealAt != RevealAt.ON_SCREEN) {
+        place(state, index, anchor.revealAt)
         return
     }
     val layout = state.layoutInfo
@@ -393,14 +394,24 @@ private suspend fun revealAnchor(state: LazyGridState, model: GridModel, firstEn
     if (!fullyVisible) state.scrollToItem(index)
 }
 
-/** Scrolls the row of the grid's item [index] to the vertical centre; at the grid's ends it stops short of it. */
-private suspend fun centre(state: LazyGridState, index: Int) {
+/**
+ * Scrolls the row of the grid's item [index] to the vertical centre or the
+ * bottom edge, as [at] says, within the content padding; at the grid's ends it
+ * stops short of it.
+ */
+private suspend fun place(state: LazyGridState, index: Int, at: RevealAt) {
     state.scrollToItem(index)
     // A grid opening there has not been laid out yet; its first layout places the row.
     val row = snapshotFlow { state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } }.filterNotNull().first()
     val layout = state.layoutInfo
-    val viewportCentre = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
-    state.scrollBy((row.offset.y + row.size.height / 2 - viewportCentre).toFloat())
+    // Item offsets start after the top content padding, so the content area starts at 0.
+    val contentBottom = layout.viewportEndOffset - layout.afterContentPadding
+    val shift = when (at) {
+        RevealAt.CENTRE -> row.offset.y + row.size.height / 2 - contentBottom / 2
+        RevealAt.BOTTOM -> row.offset.y + row.size.height - contentBottom
+        RevealAt.ON_SCREEN -> return
+    }
+    state.scrollBy(shift.toFloat())
 }
 
 /** A cell on screen: its timeline item, its row's offset in the viewport, and its [bounds] in grid coordinates. */
