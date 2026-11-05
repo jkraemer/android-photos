@@ -85,10 +85,11 @@ class MediaSources(
 
         /**
          * A collage tile shows a photo large and alone, where the 250 px
-         * thumbnail blurs sooner than in a grid; past 1.5 times its size the
-         * tile takes the preview.
+         * thumbnail blurs sooner than in a grid; past twice its size the tile
+         * takes the preview. A third of the phone's width (about 385 px) still
+         * makes do with the thumbnail, a half (about 570 px) does not.
          */
-        const val COLLAGE_THUMBNAIL_MAX_PX = 375
+        const val COLLAGE_THUMBNAIL_MAX_PX = 500
     }
 }
 

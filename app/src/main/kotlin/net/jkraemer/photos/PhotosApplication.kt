@@ -21,6 +21,7 @@ import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
 import net.jkraemer.photos.immich.MediaStoreLocalFiles
+import net.jkraemer.photos.immich.PhotoChecks
 import net.jkraemer.photos.immich.TimelineRepository
 import net.jkraemer.photos.media.ApiKeyInterceptor
 import net.jkraemer.photos.media.ExifCaptureOffsets
@@ -32,8 +33,8 @@ import okhttp3.OkHttpClient
  * Holds what must exist once per process: the Immich connection, the HTTP
  * client every server request shares, the video cache, which Media3
  * allows only one instance of per directory, the Library's server timeline,
- * whose refreshes and clear must not overlap, and the capture offsets read
- * so far. Activities come and go with every rotation.
+ * whose refreshes and clear must not overlap, the checks stored with it, and
+ * the capture offsets read so far. Activities come and go with every rotation.
  */
 class PhotosApplication : Application() {
     val connectionStore by lazy { ConnectionStore(noBackupFilesDir) }
@@ -69,10 +70,15 @@ class PhotosApplication : Application() {
         AlbumRepository(immichClient, MediaStoreLocalFiles(contentResolver), File(filesDir, "immich"), zone)
     }
 
+    private val timelineDir by lazy { File(filesDir, "immich-timeline") }
+
     /** The Library's server timeline, stored apart from the albums: clearing it empties its directory. */
     val timelineRepository: TimelineRepository by lazy {
-        TimelineRepository(immichClient, File(filesDir, "immich-timeline")) { connection.value?.serverUrl }
+        TimelineRepository(immichClient, timelineDir) { connection.value?.serverUrl }
     }
+
+    /** What the server tells about the Library's photos for the month view, stored with the timeline and cleared with it. */
+    val photoChecks: PhotoChecks by lazy { PhotoChecks(immichClient, timelineDir) { connection.value?.serverUrl } }
 
     /**
      * The phone's zone, which follows a change of it (travel) while the app runs: the Library, the

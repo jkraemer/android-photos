@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,11 +27,15 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.time.Instant
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.TimeZone
@@ -59,7 +64,7 @@ import org.robolectric.annotation.Config
  * MediaStore with a camera roll of [photos] photos a day apart, MediaStore ids 1 (newest) to [photos],
  * named `PXL_<id>.jpg`; every query gets them all, in the columns it asks for.
  */
-abstract class CameraRollProvider(private val photos: Int, private val newestMs: Long = 1_792_000_000_000L) : ContentProvider() {
+abstract class CameraRollProvider(private val photos: Int, private val newestMs: Long = NEWEST_PHOTO_MS) : ContentProvider() {
     override fun onCreate() = true
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor =
@@ -90,6 +95,9 @@ abstract class CameraRollProvider(private val photos: Int, private val newestMs:
 class OnePhotoMediaProvider : CameraRollProvider(1)
 
 class TwoPhotosMediaProvider : CameraRollProvider(2)
+
+/** When the camera roll's newest photo, id 1, was taken. */
+private const val NEWEST_PHOTO_MS = 1_792_000_000_000L
 
 /** One photo taken at 20:00 UTC on 30 September, which is 1 October in Tokyo. */
 class MonthEndPhotoMediaProvider : CameraRollProvider(1, MONTH_END_PHOTO.toEpochMilli())
@@ -231,7 +239,7 @@ class MainActivityTest {
                 val locale = app.resources.configuration.locales[0]
                 val utc = DateLabels(locale, ZoneOffset.UTC)
                 val tokyo = DateLabels(locale, ZoneId.of("Asia/Tokyo"))
-                fun day(labels: DateLabels) = labels.floating(ZoomLevel.LARGE, photo)
+                fun day(labels: DateLabels) = labels.floating(ZoomLevel.LARGE, photo)!!
                 awaitText(day(utc))
                 compose.onNodeWithTag("cell-1").performClick()
                 compose.onNodeWithTag("timestamp").assertTextEquals(utc.timestamp(photo))
@@ -245,6 +253,77 @@ class MainActivityTest {
             }
         } finally {
             TimeZone.setDefault(defaultZone)
+        }
+    }
+
+    /** The month the camera roll's photo [id] was taken in, a day before photo `id - 1`. */
+    private fun monthOf(id: Long): YearMonth =
+        YearMonth.from(Instant.ofEpochMilli(NEWEST_PHOTO_MS - (id - 1) * 86_400_000L).atZone(app.zone.value))
+
+    private fun exists(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+
+    private fun boundsOf(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+
+    /** Spreads (when [from] < [to]) or closes two fingers on the node tagged [tag], around [around]. */
+    private fun pinch(tag: String, around: Offset, from: Float, to: Float) =
+        compose.onNodeWithTag(tag).performTouchInput {
+            pinch(
+                start0 = around - Offset(from, 0f), end0 = around - Offset(to, 0f),
+                start1 = around + Offset(from, 0f), end1 = around + Offset(to, 0f),
+                durationMillis = 400,
+            )
+        }
+
+    private fun zoomLevel(scenario: ActivityScenario<MainActivity>): ZoomLevel {
+        var level: ZoomLevel? = null
+        scenario.onActivity { level = ViewModelProvider(it)[PhotosViewModel::class.java].zoomLevel.value }
+        return level!!
+    }
+
+    @Test fun `past 5 columns the library shows its months, and comes back to the month or photo picked there`() {
+        useFakeImages()
+        Robolectric.setupContentProvider(ManyPhotosMediaProvider::class.java, MediaStore.AUTHORITY)
+        launch(connected = false).use { scenario ->
+            awaitTag("cell-1")
+            pinch("grid", boundsOf("grid").center, from = 180f, to = 60f)
+            compose.waitForIdle()
+            assertEquals(ZoomLevel.MEDIUM, zoomLevel(scenario))
+            // Halfway back, five months from the newest.
+            compose.onNodeWithTag("grid").performScrollToIndex(150)
+            compose.waitForIdle()
+            // The fingers close around the middle of the screen, over the cell nearest to it.
+            val middle = boundsOf("grid").center
+            val focus = visibleCells().minBy { (boundsOf(it).center - middle).getDistanceSquared() }
+            val month = monthOf(focus.removePrefix("cell-").toLong())
+
+            pinch("grid", middle, from = 180f, to = 60f)
+            awaitTag("month-$month")
+            assertEquals(ZoomLevel.MONTHS, zoomLevel(scenario))
+            compose.onNodeWithTag("month-$month").assertIsDisplayed()
+            compose.onNodeWithTag("month-${monthOf(1)}").assertDoesNotExist()
+
+            // Spreading the fingers over it shows 5 columns at its newest photo.
+            pinch("months", boundsOf("month-$month").center, from = 40f, to = 150f)
+            val newestOfMonth = (1L..300L).first { monthOf(it) == month }
+            awaitTag("cell-$newestOfMonth")
+            compose.waitForIdle()
+            assertEquals(ZoomLevel.MEDIUM, zoomLevel(scenario))
+            compose.onNodeWithTag("cell-$newestOfMonth").assertIsDisplayed()
+
+            // A photo tapped there shows at 3 columns, its row about the screen's centre.
+            pinch("grid", boundsOf("cell-$newestOfMonth").center, from = 180f, to = 60f)
+            awaitTag("month-$month")
+            compose.waitUntil(10_000) { (1L..300L).any { monthOf(it) == month && exists("tile-$it") } }
+            val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            val tapped = (1L..300L).first { id ->
+                monthOf(id) == month && exists("tile-$id") && boundsOf("tile-$id").let { it.top >= screen.top && it.bottom <= screen.bottom }
+            }
+            compose.onNodeWithTag("tile-$tapped").performClick()
+            awaitTag("cell-$tapped")
+            compose.waitForIdle()
+            assertEquals(ZoomLevel.LARGE, zoomLevel(scenario))
+            // A row at 3 columns is 412 px less two 2 px gaps, over three, and one gap.
+            assertEquals(screen.center.y, boundsOf("cell-$tapped").center.y, 138f)
         }
     }
 

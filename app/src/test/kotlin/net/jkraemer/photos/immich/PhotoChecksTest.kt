@@ -305,6 +305,22 @@ class PhotoChecksTest {
         assertEquals(2, mostInFlight)
     }
 
+    @Test fun `a load before the server is known loads once it is`() = runBlocking {
+        val document = serverOnly("d")
+        mimes["d"] = "image/jpeg"
+        checks.refine(Month(october, listOf(document)), listOf(document))
+        settle()
+
+        connectedServer = null
+        val restarted = newChecks()
+        restarted.load()
+        assertEquals(emptyMap<MediaId, PhotoCheck>(), restarted.checks.value)
+
+        connectedServer = serverUrl
+        restarted.load()
+        assertEquals(checks.checks.value, restarted.checks.value)
+    }
+
     @Test fun `checks stored for another server are not loaded`() = runBlocking {
         val document = serverOnly("d")
         mimes["d"] = "image/jpeg"

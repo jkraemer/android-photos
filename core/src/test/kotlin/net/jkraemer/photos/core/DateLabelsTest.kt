@@ -6,6 +6,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,6 +22,8 @@ class DateLabelsTest {
         assertEquals("October 2026", uk.floating(ZoomLevel.MEDIUM, at))
         assertEquals("Oktober 2026", de.floating(ZoomLevel.MEDIUM, at))
     }
+
+    @Test fun `the month view floats no date`() = assertNull(uk.floating(ZoomLevel.MONTHS, at))
 
     @Test fun `a month heading names the month short and its year`() {
         assertEquals("Feb 2026", uk.monthHeading(YearMonth.of(2026, 2)))

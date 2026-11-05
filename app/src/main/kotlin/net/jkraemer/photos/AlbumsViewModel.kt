@@ -146,8 +146,9 @@ class AlbumsViewModel(
         _openAlbumItemId.value = null
     }
 
+    /** Sets the album grid's level; the month view is the Library's alone, so albums stop at [ZoomLevel.MEDIUM]. */
     fun setAlbumZoomLevel(level: ZoomLevel) {
-        _albumZoomLevel.value = level
+        _albumZoomLevel.value = minOf(level, ZoomLevel.MEDIUM)
     }
 
     /**

@@ -223,6 +223,11 @@ class AlbumsViewModelTest {
         assertEquals(ZoomLevel.LARGE, viewModel.albumZoomLevel.value)
     }
 
+    @Test fun `an album grid stops at 5 columns`() {
+        viewModel.setAlbumZoomLevel(ZoomLevel.MONTHS)
+        assertEquals(ZoomLevel.MEDIUM, viewModel.albumZoomLevel.value)
+    }
+
     @Test fun `closing an album's photo anchors the album grid at the one last viewed`() {
         storeAlbum("a1", "asset-1")
         viewModel.openAlbum("a1")

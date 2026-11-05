@@ -23,6 +23,13 @@ import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.Month
 import net.jkraemer.photos.core.MediaId
@@ -47,6 +54,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+/** As many threads as Dispatchers.Default has: one per core, at least two. */
+private val DEFAULT_THREADS = maxOf(2, Runtime.getRuntime().availableProcessors())
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w412dp-h915dp")
@@ -244,7 +254,39 @@ class MonthScreenTest {
         compose.onNodeWithTag("heading-2025-06").assertIsDisplayed()
     }
 
-    @Test fun `small tiles of server photos load the small thumbnail, a full-width one the preview`() {
+    @Test fun `months seen before show their picks at once when the view comes back`() {
+        val oct = YearMonth.of(2026, 10)
+        val timeline = Timeline(photos(oct, 1, 5, 9), zone)
+        var visible by mutableStateOf(true)
+        compose.setContent {
+            // Held above the view, the way the Library holds it across a change of zoom level.
+            val cache = rememberMonthViewCache()
+            if (visible) {
+                MonthScreen(timeline, emptyMap(), labels, onShown = { _, _ -> }, onOpen = {}, onPinchIn = {}, initialMonth = null, cache = cache)
+            }
+        }
+        awaitTag("tile-${idOf(oct, 5)}")
+        visible = false
+        compose.waitForIdle()
+        // With every thread of Dispatchers.Default busy, nothing can be worked out anew.
+        val busy = CountDownLatch(DEFAULT_THREADS)
+        val release = CountDownLatch(1)
+        val blockers = List(DEFAULT_THREADS) {
+            CoroutineScope(Dispatchers.Default).launch { busy.countDown(); release.await() }
+        }
+        try {
+            assertTrue(busy.await(5, TimeUnit.SECONDS))
+            visible = true
+            compose.waitForIdle()
+            compose.onNodeWithTag("tile-${idOf(oct, 5)}").assertExists()
+        } finally {
+            release.countDown()
+            runBlocking { blockers.joinAll() }
+        }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun `small tiles of server photos load the small thumbnail, a full-width one the preview`() {
         val requests = mutableListOf<ImageRequest>()
         useFakeImages(requests = requests)
         val sep = YearMonth.of(2026, 9)
@@ -261,7 +303,7 @@ class MonthScreenTest {
         awaitTag("tile-oct-1")
         compose.waitForIdle()
         val loaded = synchronized(requests) { requests.map { it.data } }
-        // 412 px less 16 px each side is 380: full width needs the preview; thirds of 124 px make do with thumbnails.
+        // At density 3, 412 dp less 16 dp each side is 1140 px: full width needs the preview; thirds of 372 px make do with thumbnails.
         assertTrue("https://immich.areca.cx/api/assets/oct-1/thumbnail?size=preview" in loaded)
         assertTrue("https://immich.areca.cx/api/assets/sep-1/thumbnail?size=thumbnail" in loaded)
     }

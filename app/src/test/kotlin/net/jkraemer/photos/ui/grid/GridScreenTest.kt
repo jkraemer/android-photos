@@ -336,6 +336,23 @@ class GridScreenTest {
         assertEquals(ZoomLevel.LARGE, level())
     }
 
+    @Test fun `closing the fingers at MEDIUM asks for the month view at the photo under them`() {
+        val asked = mutableListOf<MediaId>()
+        var level by mutableStateOf(ZoomLevel.MEDIUM)
+        compose.setContent {
+            GridScreen(
+                daily(200), level, labels, GridAnchor(MediaId.Local(100), pinnedToBottom = false),
+                onAnchorChange = {}, onLevelChange = { level = it }, onOpen = {}, onShowMonths = { asked += it },
+            )
+        }
+        awaitGrid()
+        // Item 100 ends the top row; 148 is the middle column ten rows down.
+        pinch(centreOf("cell-148"), from = 180f, to = 60f)
+        compose.waitForIdle()
+        assertEquals(listOf(MediaId.Local(148)), asked)
+        assertEquals(ZoomLevel.MEDIUM, level)
+    }
+
     @Test fun `pinching out at MEDIUM stays MEDIUM`() {
         val level = showZoomable(daily(200), ZoomLevel.MEDIUM)
         pinch(centreOf("grid"), from = 180f, to = 60f)
@@ -418,6 +435,43 @@ class GridScreenTest {
         anchor = GridAnchor(itemId = MediaId.Local(20), pinnedToBottom = false, revealRequest = 1)
         compose.waitForIdle()
         compose.onNodeWithTag("cell-20").assertIsDisplayed()
+    }
+
+    /** How far the centre of the cell tagged [tag] sits from the grid's vertical centre. */
+    private fun offCentre(tag: String) = centreOf(tag).y - centreOf("grid").y
+
+    /** A row at LARGE: a 412 px wide grid's 136 px cells and the 2 px gap. */
+    private val largeRow = 138f
+
+    @Test fun `a centred reveal puts the item's row at the vertical centre`() {
+        var anchor by mutableStateOf(bottom)
+        compose.setContent {
+            GridScreen(daily(200), ZoomLevel.LARGE, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = {})
+        }
+        awaitGrid()
+        anchor = GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false, revealRequest = 1, centred = true)
+        compose.waitForIdle()
+        assertEquals(0f, offCentre("cell-100"), largeRow)
+    }
+
+    @Test fun `a grid opening at a centred anchor shows the item at the vertical centre`() {
+        show(daily(200), anchor = GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false, centred = true))
+        compose.waitForIdle()
+        assertEquals(0f, offCentre("cell-100"), largeRow)
+    }
+
+    @Test fun `a centred reveal of the first or last item stops at the grid's end`() {
+        var anchor by mutableStateOf(GridAnchor(itemId = MediaId.Local(100), pinnedToBottom = false))
+        compose.setContent {
+            GridScreen(daily(200), ZoomLevel.LARGE, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = {})
+        }
+        awaitGrid()
+        anchor = GridAnchor(itemId = MediaId.Local(1), pinnedToBottom = false, revealRequest = 1, centred = true)
+        compose.waitForIdle()
+        assertEquals(topOf("grid"), topOf("cell-1"), 1f)
+        anchor = GridAnchor(itemId = MediaId.Local(200), pinnedToBottom = false, revealRequest = 2, centred = true)
+        compose.waitForIdle()
+        assertEquals(bottomOf("grid"), bottomOf("cell-200"), 1f)
     }
 
     @Test fun `an echo of an earlier report does not move the grid`() {

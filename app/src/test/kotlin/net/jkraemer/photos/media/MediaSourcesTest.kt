@@ -82,9 +82,9 @@ class MediaSourcesTest {
         assertEquals(MediaThumbnail(Uri.parse("content://media/external/images/media/5"), 2944), sources.thumbnail(local, 2944))
     }
 
-    @Test fun `a collage tile of a server-only item is the small thumbnail up to 375 px, the preview beyond`() {
-        assertEquals("https://immich.areca.cx/api/assets/abc/thumbnail?size=thumbnail", sources.collageTile(remote, 375))
-        assertEquals("https://immich.areca.cx/api/assets/abc/thumbnail?size=preview", sources.collageTile(remote, 376))
+    @Test fun `a collage tile of a server-only item is the small thumbnail up to 500 px, the preview beyond`() {
+        assertEquals("https://immich.areca.cx/api/assets/abc/thumbnail?size=thumbnail", sources.collageTile(remote, 500))
+        assertEquals("https://immich.areca.cx/api/assets/abc/thumbnail?size=preview", sources.collageTile(remote, 501))
     }
 
     @Test fun `a collage tile of a phone file comes from MediaStore at its size`() {

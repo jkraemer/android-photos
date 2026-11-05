@@ -63,6 +63,8 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import net.jkraemer.photos.GridAnchor
 import net.jkraemer.photos.core.DateLabels
 import net.jkraemer.photos.core.MediaId
@@ -102,7 +104,9 @@ private class PinchFocus(val itemIndex: Int, val offsetY: Int)
  * through [onAnchorChange] as the user scrolls. A [header] scrolls with the
  * grid, full width above the first cell. With the caller's controls
  * [controlsHeight] tall under the status bar, the floating date sits below
- * them.
+ * them. Closing two fingers at [ZoomLevel.MEDIUM] hands [onShowMonths] the
+ * photo under them, for the month view; without it the grid stops there.
+ * The grid itself never shows [ZoomLevel.MONTHS].
  */
 @Composable
 fun GridScreen(
@@ -115,6 +119,7 @@ fun GridScreen(
     onOpen: (MediaId) -> Unit,
     modifier: Modifier = Modifier,
     controlsHeight: Dp = 0.dp,
+    onShowMonths: ((MediaId) -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
 ) {
     val gridState = rememberLazyGridState()
@@ -179,8 +184,14 @@ fun GridScreen(
             val next = if (zoomIn) level.closer() else level.farther()
             // Before the items exist there is no cell to keep under the fingers.
             if (current != null && next != level) {
-                pinchFocus.value = cellUnder(gridState, current, firstEntry, startPaddingPx, focal)
-                onLevelChange(next)
+                val focus = cellUnder(gridState, current, firstEntry, startPaddingPx, focal)
+                if (next == ZoomLevel.MONTHS) {
+                    // The month view is the caller's to show, at the month under the fingers.
+                    if (focus != null) onShowMonths?.invoke(current.items[focus.itemIndex].id)
+                } else {
+                    pinchFocus.value = focus
+                    onLevelChange(next)
+                }
             }
         }
 
@@ -354,10 +365,14 @@ private suspend fun positionGrid(state: LazyGridState, model: GridModel, firstEn
     }
     if (!model.isFirst) return
     val anchorIndex = model.items.indexOfFirst { it.id == anchor.itemId }
-    if (anchorIndex >= 0) state.scrollToItem(firstEntry + anchorIndex)
+    if (anchorIndex < 0) return
+    if (anchor.centred) centre(state, firstEntry + anchorIndex) else state.scrollToItem(firstEntry + anchorIndex)
 }
 
-/** Brings an anchor set from outside (e.g. the item last viewed in detail) on screen if it is not. */
+/**
+ * Brings an anchor set from outside (e.g. the item last viewed in detail) on
+ * screen if it is not, or to the vertical centre if it is [GridAnchor.centred].
+ */
 private suspend fun revealAnchor(state: LazyGridState, model: GridModel, firstEntry: Int, anchor: GridAnchor) {
     if (anchor.pinnedToBottom) {
         if (state.canScrollForward) state.scrollToItem(firstEntry + model.items.lastIndex)
@@ -366,12 +381,26 @@ private suspend fun revealAnchor(state: LazyGridState, model: GridModel, firstEn
     val itemIndex = model.items.indexOfFirst { it.id == anchor.itemId }
     if (itemIndex < 0) return
     val index = firstEntry + itemIndex
+    if (anchor.centred) {
+        centre(state, index)
+        return
+    }
     val layout = state.layoutInfo
     val info = layout.visibleItemsInfo.firstOrNull { it.index == index }
     val fullyVisible = info != null &&
         info.offset.y >= layout.viewportStartOffset &&
         info.offset.y + info.size.height <= layout.viewportEndOffset
     if (!fullyVisible) state.scrollToItem(index)
+}
+
+/** Scrolls the row of the grid's item [index] to the vertical centre; at the grid's ends it stops short of it. */
+private suspend fun centre(state: LazyGridState, index: Int) {
+    state.scrollToItem(index)
+    // A grid opening there has not been laid out yet; its first layout places the row.
+    val row = snapshotFlow { state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } }.filterNotNull().first()
+    val layout = state.layoutInfo
+    val viewportCentre = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+    state.scrollBy((row.offset.y + row.size.height / 2 - viewportCentre).toFloat())
 }
 
 /** A cell on screen: its timeline item, its row's offset in the viewport, and its [bounds] in grid coordinates. */

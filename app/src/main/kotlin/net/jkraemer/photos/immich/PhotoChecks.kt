@@ -74,12 +74,16 @@ class PhotoChecks(
 
     private val asking = Semaphore(CONCURRENT_REFINEMENTS)
 
-    /** Reads the stored checks, once; another server's count as nothing stored. */
+    /**
+     * Reads the stored checks, once the server is known: before, nothing tells whose they are, and a
+     * refinement committing over an empty load would replace them. Another server's count as nothing stored.
+     */
     suspend fun load() {
         lock.withLock {
             if (loaded) return
+            val serverUrl = server() ?: return
             stored = withContext(Dispatchers.IO) { readStored(checksFile(), TAG) { checksFromJson(JSONObject(it)) } }
-                ?.takeIf { it.serverUrl == server() }
+                ?.takeIf { it.serverUrl == serverUrl }
             loaded = true
             _checks.value = stored?.checks.orEmpty()
         }

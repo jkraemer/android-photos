@@ -15,6 +15,13 @@ class ZoomLevelTest {
         assertEquals(ZoomLevel.LARGE, ZoomLevel.MEDIUM.closer())
         assertEquals(ZoomLevel.LARGE, ZoomLevel.LARGE.closer())
         assertEquals(ZoomLevel.MEDIUM, ZoomLevel.LARGE.farther())
-        assertEquals(ZoomLevel.MEDIUM, ZoomLevel.MEDIUM.farther())
+        assertEquals(ZoomLevel.MONTHS, ZoomLevel.MEDIUM.farther())
+        assertEquals(ZoomLevel.MONTHS, ZoomLevel.MONTHS.farther())
+        assertEquals(ZoomLevel.MEDIUM, ZoomLevel.MONTHS.closer())
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun `the month view has no grid columns`() {
+        ZoomLevel.MONTHS.columnCount(412f, 412f)
     }
 }

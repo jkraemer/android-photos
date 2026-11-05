@@ -18,12 +18,13 @@ class DateLabels(val locale: Locale, val zone: ZoneId) {
     private val dateTime = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
         .withLocale(locale)
 
-    /** The label floating over the grid. */
-    fun floating(level: ZoomLevel, item: MediaItem): String {
+    /** The label floating over the grid; null for the month view, which has headings instead. */
+    fun floating(level: ZoomLevel, item: MediaItem): String? {
         val at = item.capturedAt(zone)
         return when (level.dateContext) {
             DateContext.FLOATING_DAY -> day.format(at)
             DateContext.FLOATING_MONTH -> month.format(at)
+            null -> null
         }
     }
 

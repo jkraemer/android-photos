@@ -80,7 +80,7 @@ private val DAY_TEXT = BADGE_TEXT.copy(fontSize = 15.sp, fontWeight = FontWeight
  * and [checks] (the whole map) as last seen, and the [relevantChecks] among
  * them, which with the month's items decide the picks.
  */
-private class MonthCollage(
+internal class MonthCollage(
     val month: Month,
     val checks: Map<MediaId, PhotoCheck>,
     val relevantChecks: Map<MediaId, PhotoCheck>,
@@ -93,6 +93,34 @@ private class MonthCollage(
 
     fun isFor(month: Month, checks: Map<MediaId, PhotoCheck>) = this.month === month && this.checks === checks
 }
+
+/**
+ * What the month view last worked out: the months of a timeline and each
+ * month's collage. Held above the view, it outlives the view's leaving
+ * composition at a change of zoom level, so the months seen before show their
+ * picks at once when it comes back.
+ */
+class MonthViewCache internal constructor() {
+    private var months: Pair<Timeline, List<Month>>? = null
+    private val collages = mutableStateMapOf<YearMonth, MonthCollage>()
+
+    /** The months worked out for [timeline], if they were. */
+    internal fun monthsOf(timeline: Timeline): List<Month>? = months?.takeIf { it.first === timeline }?.second
+
+    internal fun keep(timeline: Timeline, months: List<Month>) {
+        this.months = timeline to months
+    }
+
+    internal operator fun get(month: YearMonth): MonthCollage? = collages[month]
+
+    internal operator fun set(month: YearMonth, collage: MonthCollage) {
+        collages[month] = collage
+    }
+}
+
+/** A [MonthViewCache] for as long as the caller stays composed. */
+@Composable
+fun rememberMonthViewCache(): MonthViewCache = remember { MonthViewCache() }
 
 /**
  * [month]'s collage for [checks]: [known] seen anew when the month's items and
@@ -116,7 +144,8 @@ private fun collageOf(month: Month, checks: Map<MediaId, PhotoCheck>, zone: Zone
  * is laid out from the bottom, so collages that change height as their picks
  * arrive or change keep the month at the bottom of the screen where it is.
  * [onShown] hears of each month on screen once per change of its picks;
- * spreading two fingers asks [onPinchIn] for the month under them.
+ * spreading two fingers asks [onPinchIn] for the month under them. What it
+ * works out is kept in [cache].
  */
 @Composable
 fun MonthScreen(
@@ -128,12 +157,13 @@ fun MonthScreen(
     onPinchIn: (YearMonth) -> Unit,
     initialMonth: YearMonth?,
     modifier: Modifier = Modifier,
+    cache: MonthViewCache = rememberMonthViewCache(),
 ) {
     // Newest first, the list's bottom; a month without photos has nothing to pick.
-    val months by produceState<List<Month>?>(null, timeline) {
-        value = withContext(Dispatchers.Default) {
+    val months by produceState(cache.monthsOf(timeline), timeline) {
+        value = cache.monthsOf(timeline) ?: withContext(Dispatchers.Default) {
             monthsOf(timeline.items, timeline.zone).filter { month -> month.items.any { it.kind == MediaKind.IMAGE } }.reversed()
-        }
+        }.also { cache.keep(timeline, it) }
     }
     val shownMonths = months ?: return
     val byKey = remember(shownMonths) { shownMonths.associateBy { it.yearMonth.toString() } }
@@ -141,7 +171,6 @@ fun MonthScreen(
         initialFirstVisibleItemIndex = initialMonth?.let { wanted -> shownMonths.indexOfFirst { it.yearMonth == wanted } }
             ?.takeIf { it >= 0 } ?: 0,
     )
-    val collages = remember { mutableStateMapOf<YearMonth, MonthCollage>() }
 
     val currentByKey by rememberUpdatedState(byKey)
     val currentChecks by rememberUpdatedState(checks)
@@ -151,7 +180,7 @@ fun MonthScreen(
         snapshotFlow {
             listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
                 val month = currentByKey[info.key] ?: return@mapNotNull null
-                collages[month.yearMonth]?.takeIf { it.isFor(month, currentChecks) }?.let { month to it.picks }
+                cache[month.yearMonth]?.takeIf { it.isFor(month, currentChecks) }?.let { month to it.picks }
             }
         }.collect { visible ->
             for (shown in visible) {
@@ -187,14 +216,14 @@ fun MonthScreen(
             items(
                 shownMonths,
                 key = { it.yearMonth.toString() },
-                contentType = { collages[it.yearMonth]?.shape ?: "placeholder" },
+                contentType = { cache[it.yearMonth]?.shape ?: "placeholder" },
             ) { month ->
                 LaunchedEffect(month, checks) {
-                    val known = collages[month.yearMonth]
+                    val known = cache[month.yearMonth]
                     if (known?.isFor(month, checks) == true) return@LaunchedEffect
-                    collages[month.yearMonth] = withContext(Dispatchers.Default) { collageOf(month, checks, timeline.zone, known) }
+                    cache[month.yearMonth] = withContext(Dispatchers.Default) { collageOf(month, checks, timeline.zone, known) }
                 }
-                MonthItem(month, collages[month.yearMonth], labels, timeline.zone, collageWidth, onOpen)
+                MonthItem(month, cache[month.yearMonth], labels, timeline.zone, collageWidth, onOpen)
             }
         }
     }

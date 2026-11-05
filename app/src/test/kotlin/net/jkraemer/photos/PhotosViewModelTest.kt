@@ -1,6 +1,7 @@
 package net.jkraemer.photos
 
 import java.time.Instant
+import java.time.YearMonth
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import net.jkraemer.photos.core.MediaId
+import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.media.MediaRepository
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -61,8 +63,45 @@ class PhotosViewModelTest {
         assertEquals(GridAnchor(MediaId.Local(1), pinnedToBottom = false, revealRequest = 2), viewModel.gridAnchor.value)
     }
 
+    /** Two photos in September, two in October, in UTC like the fake repository's timeline. */
+    private val twoMonths = listOf(
+        item(1, Instant.parse("2026-09-10T12:00:00Z")),
+        item(2, Instant.parse("2026-09-30T23:30:00Z")),
+        item(3, Instant.parse("2026-10-01T00:30:00Z")),
+        item(4, Instant.parse("2026-10-20T12:00:00Z")),
+    )
+
+    @Test fun `the month view opens at the month of the photo it was asked from`() {
+        val viewModel = PhotosViewModel(FakeMediaRepository(twoMonths))
+        viewModel.showMonths(MediaId.Local(2))
+        assertEquals(ZoomLevel.MONTHS, viewModel.zoomLevel.value)
+        assertEquals(YearMonth.of(2026, 9), viewModel.monthsAt.value)
+        viewModel.showMonths(MediaId.Local(3))
+        assertEquals(YearMonth.of(2026, 10), viewModel.monthsAt.value)
+    }
+
+    @Test fun `leaving the month view shows 5 columns at the month's newest photo`() {
+        val viewModel = PhotosViewModel(FakeMediaRepository(twoMonths))
+        viewModel.showMonths(MediaId.Local(4))
+        viewModel.fromMonths(YearMonth.of(2026, 9))
+        assertEquals(ZoomLevel.MEDIUM, viewModel.zoomLevel.value)
+        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false, revealRequest = 1), viewModel.gridAnchor.value)
+        // The newest month's newest photo is the bottom, which new photos then follow.
+        viewModel.fromMonths(YearMonth.of(2026, 10))
+        assertEquals(GridAnchor(MediaId.Local(4), pinnedToBottom = true, revealRequest = 2), viewModel.gridAnchor.value)
+    }
+
+    @Test fun `a photo tapped in the month view shows centred at 3 columns`() {
+        val viewModel = PhotosViewModel(FakeMediaRepository(twoMonths))
+        viewModel.showMonths(MediaId.Local(4))
+        viewModel.openFromMonths(MediaId.Local(2))
+        assertEquals(ZoomLevel.LARGE, viewModel.zoomLevel.value)
+        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false, revealRequest = 1, centred = true), viewModel.gridAnchor.value)
+        assertEquals(null, viewModel.openItemId.value)
+    }
+
     @Test fun `launches at LARGE`() =
-        assertEquals(net.jkraemer.photos.core.ZoomLevel.LARGE, PhotosViewModel(FakeMediaRepository(items)).zoomLevel.value)
+        assertEquals(ZoomLevel.LARGE, PhotosViewModel(FakeMediaRepository(items)).zoomLevel.value)
 
     @Test fun `refresh asks the repository once while one runs`() {
         val repository = object : MediaRepository {
