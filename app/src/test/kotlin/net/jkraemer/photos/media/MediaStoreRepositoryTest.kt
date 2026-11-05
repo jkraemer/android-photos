@@ -3,6 +3,8 @@ package net.jkraemer.photos.media
 import android.database.MatrixCursor
 import android.provider.MediaStore.Files.FileColumns
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.system.measureTimeMillis
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -19,9 +21,9 @@ import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class MediaStoreRepositoryTest {
-    private fun itemsOf(vararg rows: Array<Any?>) = MatrixCursor(MediaStoreRepository.PROJECTION)
+    private fun itemsOf(vararg rows: Array<Any?>, zone: ZoneId = ZoneOffset.UTC) = MatrixCursor(MediaStoreRepository.PROJECTION)
         .apply { rows.forEach { addRow(it) } }
-        .use { MediaStoreRepository.itemsFrom(it) }
+        .use { MediaStoreRepository.itemsFrom(it, zone) }
 
     @Test fun `maps image and video rows`() {
         val items = itemsOf(
@@ -45,6 +47,16 @@ class MediaStoreRepositoryTest {
         assertEquals(listOf(1L, 2L), items.map { it.mediaStoreId })
     }
 
+    @Test fun `rows are ordered by their time in the given zone`() {
+        // Berlin's clocks went back at 01:00 UTC: 00:30 UTC was 02:30 there, 01:10 UTC was 02:10.
+        val rows = arrayOf<Array<Any?>>(
+            arrayOf(1L, FileColumns.MEDIA_TYPE_IMAGE, "image/jpeg", Instant.parse("2026-10-25T00:30:00Z").toEpochMilli(), 1L, null),
+            arrayOf(2L, FileColumns.MEDIA_TYPE_IMAGE, "image/jpeg", Instant.parse("2026-10-25T01:10:00Z").toEpochMilli(), 1L, null),
+        )
+        assertEquals(listOf(1L, 2L), itemsOf(*rows).map { it.mediaStoreId })
+        assertEquals(listOf(2L, 1L), itemsOf(*rows, zone = ZoneId.of("Europe/Berlin")).map { it.mediaStoreId })
+    }
+
     @Test fun `selection pins the camera folder and drops DNG`() {
         assertEquals(listOf("DCIM/Camera/", "image/x-adobe-dng"), MediaStoreRepository.SELECTION_ARGS.toList())
         assertTrue(MediaStoreRepository.SELECTION.contains("relative_path = ?"))
@@ -63,7 +75,7 @@ class MediaStoreRepositoryTest {
     }
 
     @Test fun `first timeline arrives without waiting out the change debounce`() {
-        val repository = MediaStoreRepository(RuntimeEnvironment.getApplication().contentResolver)
+        val repository = MediaStoreRepository(RuntimeEnvironment.getApplication().contentResolver) { ZoneOffset.UTC }
         val elapsed = measureTimeMillis { runBlocking { repository.timeline().first() } }
         assertTrue("took $elapsed ms", elapsed < 200)
     }

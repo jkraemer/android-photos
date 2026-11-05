@@ -5,11 +5,14 @@ import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichAssetDetails
+import net.jkraemer.photos.core.ImmichSearchHit
+import net.jkraemer.photos.core.MonthCount
 import net.jkraemer.photos.core.ServerVersion
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -32,7 +35,17 @@ sealed interface ConnectionCheck {
 /** A request after the connection check failed: a non-2xx answer, or a 2xx one that cannot be read. */
 class ImmichException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+/** An answer to a request that may carry `If-None-Match`; [serverDate] is the server's clock at the answer. */
+sealed interface Conditional<out T> {
+    val serverDate: Instant
+
+    data class NotModified(override val serverDate: Instant) : Conditional<Nothing>
+    data class Fresh<T>(val value: T, val etag: String?, override val serverDate: Instant) : Conditional<T>
+}
+
 private const val SEARCH_PAGE_SIZE = 1000
+private const val NAMES_PER_SEARCH = 500
+private const val LIBRARY_PARAMS = "visibility=timeline&withPartners=false&withStacked=true"
 
 /**
  * Reads albums, album membership and asset metadata from an Immich server.
@@ -91,23 +104,56 @@ class ImmichClient(private val http: Call.Factory, private val connection: () ->
      * File names, sizes and EXIF of the album's assets, other users' included,
      * from metadata search; membership comes from [albumAssets].
      */
-    suspend fun albumAssetDetails(albumId: String): List<ImmichAssetDetails> {
-        val details = mutableListOf<ImmichAssetDetails>()
-        var cursor: String? = null
-        do {
-            val request = JSONObject()
-                .put("filter", JSONObject().put("albumIds", JSONObject().put("any", JSONArray().put(albumId))))
-                .put("withExif", true)
-                .put("size", SEARCH_PAGE_SIZE)
-            cursor?.let { request.put("cursor", it) }
-            val (items, next) = send(post("/api/search/metadata", request.toString())) { body ->
-                val page = JSONObject(body).getJSONObject("assets")
-                page.getJSONArray("items").objects().map(::parseDetails) to page.optStringOrNull("nextCursor")
+    suspend fun albumAssetDetails(albumId: String): List<ImmichAssetDetails> =
+        searchAll(JSONObject().put("albumIds", JSONObject().put("any", JSONArray().put(albumId))), ::parseDetails)
+
+    /** The months of the library timeline with their asset counts. */
+    suspend fun timelineOverview(etag: String?): Conditional<List<MonthCount>> =
+        conditional("/api/timeline/buckets?$LIBRARY_PARAMS", etag) { body ->
+            JSONArray(body).objects().map { MonthCount(it.getString("timeBucket"), it.getInt("count")) }
+        }
+
+    /** One month of the library timeline; [month] is a bucket key from [timelineOverview]. */
+    suspend fun timelineMonth(month: String, etag: String?): Conditional<List<ImmichAsset>> =
+        conditional("/api/timeline/bucket?timeBucket=$month&$LIBRARY_PARAMS", etag) { body ->
+            parseBucket(JSONObject(body))
+        }
+
+    /** Every asset changed after [after], trashed ones included. */
+    suspend fun changedSince(after: Instant): List<ImmichSearchHit> =
+        searchAll(JSONObject().put("updatedAt", JSONObject().put("gt", after.toString())), ::parseHit)
+
+    /** Assets with any of [names] as file name, whatever their visibility, so archived twins count. */
+    suspend fun assetsNamed(names: Collection<String>): List<ImmichSearchHit> =
+        names.chunked(NAMES_PER_SEARCH).flatMap { chunk ->
+            searchAll(
+                JSONObject().put("originalFileName", JSONObject().put("in", JSONArray(chunk))),
+                ::parseHit,
+            )
+        }
+
+    /** The timeline's DNG files, which the grid treats as the raw half of a camera RAW pair. */
+    suspend fun dngAssetIds(): Set<String> =
+        searchAll(
+            JSONObject()
+                .put("originalFileName", JSONObject().put("endsWith", ".dng"))
+                .put("visibility", JSONObject().put("eq", "timeline")),
+            ::parseDetails,
+        ).filter { it.mimeType == "image/dng" }.map { it.id }.toSet()
+
+    /** Hidden stack member id to the stack's primary id; empty when the key may not read stacks. */
+    suspend fun stacks(): Map<String, String> = withContext(Dispatchers.IO) {
+        http.newCall(get(requireConnection(), "/api/stacks")).execute().use { response ->
+            if (response.code == 403) return@withContext emptyMap()
+            if (!response.isSuccessful) throw ImmichException("/api/stacks: HTTP ${response.code}")
+            readBody(response) { body ->
+                JSONArray(body).objects().flatMap { stack ->
+                    val primary = stack.getString("primaryAssetId")
+                    stack.getJSONArray("assets").objects().map { it.getString("id") }
+                        .filter { it != primary }.map { it to primary }
+                }.toMap()
             }
-            details += items
-            cursor = next
-        } while (cursor != null)
-        return details
+        }
     }
 
     suspend fun assetDetails(assetId: String): ImmichAssetDetails =
@@ -135,19 +181,52 @@ class ImmichClient(private val http: Call.Factory, private val connection: () ->
     private suspend fun <T> getJson(path: String, parse: (String) -> T): T =
         send(get(requireConnection(), path), parse)
 
+    /** Pages through metadata search with [filter] and `withExif`, mapping every item with [parse]. */
+    private suspend fun <T> searchAll(filter: JSONObject, parse: (JSONObject) -> T): List<T> {
+        val results = mutableListOf<T>()
+        var cursor: String? = null
+        do {
+            val request = JSONObject().put("filter", filter).put("withExif", true).put("size", SEARCH_PAGE_SIZE)
+            cursor?.let { request.put("cursor", it) }
+            val (items, next) = send(post("/api/search/metadata", request.toString())) { body ->
+                val page = JSONObject(body).getJSONObject("assets")
+                page.getJSONArray("items").objects().map(parse) to page.optStringOrNull("nextCursor")
+            }
+            results += items
+            cursor = next
+        } while (cursor != null)
+        return results
+    }
+
+    /** Like [getJson], but sends [etag] and answers 304 as [Conditional.NotModified] instead of failing. */
+    private suspend fun <T> conditional(path: String, etag: String?, parse: (String) -> T): Conditional<T> =
+        withContext(Dispatchers.IO) {
+            val request = get(requireConnection(), path).newBuilder()
+                .apply { etag?.let { header("If-None-Match", it) } }.build()
+            http.newCall(request).execute().use { response ->
+                if (response.code != 304 && !response.isSuccessful) throw ImmichException("$path: HTTP ${response.code}")
+                val serverDate = response.headers.getDate("Date")?.toInstant()
+                    ?: throw ImmichException("$path: no Date header")
+                if (response.code == 304) return@use Conditional.NotModified(serverDate)
+                Conditional.Fresh(readBody(response, parse), response.header("ETag"), serverDate)
+            }
+        }
+
     /** Callers catch [IOException] only: an answer [parse] cannot read is an [ImmichException] too. */
     private suspend fun <T> send(request: Request, parse: (String) -> T): T = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use { response ->
             val path = request.url.encodedPath
             if (!response.isSuccessful) throw ImmichException("$path: HTTP ${response.code}")
-            try {
-                parse(response.body!!.string())
-            } catch (e: JSONException) {
-                throw ImmichException("$path: unreadable answer", e)
-            } catch (e: DateTimeException) {
-                throw ImmichException("$path: unreadable answer", e)
-            }
+            readBody(response, parse)
         }
+    }
+
+    private fun <T> readBody(response: Response, parse: (String) -> T): T = try {
+        parse(response.body!!.string())
+    } catch (e: JSONException) {
+        throw ImmichException("${response.request.url.encodedPath}: unreadable answer", e)
+    } catch (e: DateTimeException) {
+        throw ImmichException("${response.request.url.encodedPath}: unreadable answer", e)
     }
 }
 
@@ -160,12 +239,18 @@ private fun parseBucket(json: JSONObject): List<ImmichAsset> {
     val createdAt = json.getJSONArray("fileCreatedAt")
     val isImage = json.getJSONArray("isImage")
     val duration = json.getJSONArray("duration")
+    val offsetHours = json.optJSONArray("localOffsetHours")
+    val stack = json.optJSONArray("stack")
     return (0 until ids.length()).map {
         ImmichAsset(
             id = ids.getString(it),
             takenAt = LocalDateTime.parse(createdAt.getString(it)).toInstant(ZoneOffset.UTC),
             isImage = isImage.getBoolean(it),
             durationMs = if (duration.isNull(it)) 0 else duration.getLong(it),
+            utcOffset = offsetHours?.takeUnless { h -> h.isNull(it) }
+                ?.let { h -> ZoneOffset.ofTotalSeconds((h.getDouble(it) * 3600).roundToInt()) },
+            // A stack entry is [primary asset id, asset count]; the count may arrive as a string.
+            stackCount = stack?.optJSONArray(it)?.optString(1)?.toIntOrNull(),
         )
     }
 }
@@ -191,6 +276,14 @@ private fun parseDetails(json: JSONObject): ImmichAssetDetails {
         longitude = exif.optDoubleOrNull("longitude"),
     )
 }
+
+/** `localDateTime` is the wall-clock time at the place of capture, written with a Z suffix though it is not UTC. */
+private fun parseHit(json: JSONObject) = ImmichSearchHit(
+    details = parseDetails(json),
+    updatedAt = Instant.parse(json.getString("updatedAt")),
+    month = json.getString("localDateTime").take(7) + "-01",
+    isTrashed = json.getBoolean("isTrashed"),
+)
 
 /** Immich sends the exposure as text: a fraction such as "1/1058" or a decimal such as "0.5". */
 private fun exposureSeconds(text: String): Double? {

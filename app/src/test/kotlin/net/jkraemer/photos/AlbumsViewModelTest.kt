@@ -1,11 +1,13 @@
 package net.jkraemer.photos
 
 import java.io.File
+import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -18,6 +20,7 @@ import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.FakeLocalFiles
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
+import net.jkraemer.photos.immich.TimelineRepository
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -43,6 +46,7 @@ class AlbumsViewModelTest {
     private val connection = MutableStateFlow<ImmichConnection?>(null)
     private lateinit var store: ConnectionStore
     private lateinit var storeDir: File
+    private lateinit var timelineDir: File
     private lateinit var viewModel: AlbumsViewModel
 
     private val otherServers = mutableListOf<MockWebServer>()
@@ -51,8 +55,11 @@ class AlbumsViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         store = ConnectionStore(tmp.newFolder("no-backup"))
         storeDir = File(tmp.root, "immich")
-        val repository = AlbumRepository(ImmichClient(OkHttpClient()) { connection.value }, FakeLocalFiles(), storeDir)
-        viewModel = AlbumsViewModel(repository, store, connection)
+        timelineDir = File(tmp.root, "immich-timeline")
+        val client = ImmichClient(OkHttpClient()) { connection.value }
+        val repository = AlbumRepository(client, FakeLocalFiles(), storeDir, flowOf(ZoneOffset.UTC))
+        val timeline = TimelineRepository(client, timelineDir) { connection.value?.serverUrl }
+        viewModel = AlbumsViewModel(repository, timeline, store, connection)
     }
 
     @After fun tearDown() {
@@ -62,6 +69,14 @@ class AlbumsViewModelTest {
     }
 
     private val albumsFile get() = File(storeDir, "albums.json")
+
+    /** Stands for the stored server timeline: clearing it deletes every file in its directory. */
+    private val timelineFile get() = File(timelineDir, "state.json")
+
+    private fun storeTimeline() {
+        timelineDir.mkdirs()
+        timelineFile.writeText("{}")
+    }
 
     private fun awaitConnection(c: ImmichConnection?) = runBlocking { withTimeout(10_000) { viewModel.connection.first { it == c } } }
 
@@ -131,14 +146,35 @@ class AlbumsViewModelTest {
         assertEquals(moved, store.load())
     }
 
-    @Test fun `a new key for the same server keeps its stored albums`() {
+    @Test fun `a new key for the same server keeps its stored albums and timeline`() {
         viewModel.save(working)
         albumNames()
         awaitStoredAlbums()
+        storeTimeline()
         viewModel.save(working.copy(apiKey = "new-key"))
         awaitConnection(working.copy(apiKey = "new-key"))
         assertTrue(albumsFile.exists())
+        assertTrue(timelineFile.exists())
         assertEquals(listOf("Trip 2026", "Building Site", "Empty Album"), albumNames())
+    }
+
+    @Test fun `disconnect clears the stored timeline`() {
+        storeTimeline()
+        viewModel.save(working)
+        awaitConnection(working)
+        viewModel.disconnect()
+        runBlocking { withTimeout(10_000) { while (timelineFile.exists()) delay(10) } }
+    }
+
+    @Test fun `saving another server clears the stored timeline`() {
+        storeTimeline()
+        viewModel.save(working)
+        awaitConnection(working)
+        val other = fakeImmichServer().also { otherServers += it }
+        val moved = ImmichConnection(other.serverUrl(), "test-key")
+        viewModel.save(moved)
+        awaitConnection(moved)
+        assertFalse(timelineFile.exists())
     }
 
     @Test fun `opens and closes an album`() {
@@ -159,13 +195,13 @@ class AlbumsViewModelTest {
     }
 
     private fun awaitAlbumItemIds() =
-        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it != null } } }!!.map { it.id }
+        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it != null } } }!!.items.map { it.id }
 
     @Test fun `an open album shows its items, at the top and at LARGE`() {
         storeAlbum("a1", "asset-1")
         viewModel.openAlbum("a1")
         assertEquals(listOf(MediaId.Remote("asset-1")), awaitAlbumItemIds())
-        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false), viewModel.albumGridAnchor.value)
+        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false, revealRequest = 1), viewModel.albumGridAnchor.value)
         assertEquals(ZoomLevel.LARGE, viewModel.albumZoomLevel.value)
         assertNull(viewModel.openAlbumItemId.value)
     }
@@ -176,14 +212,14 @@ class AlbumsViewModelTest {
         viewModel.openAlbum("a1")
         awaitAlbumItemIds()
         viewModel.setAlbumZoomLevel(ZoomLevel.SMALL)
-        viewModel.anchorAlbumGrid(GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = true))
+        viewModel.anchorAlbumGrid(viewModel.albumGridAnchor.value.copy(itemId = MediaId.Remote("asset-1"), pinnedToBottom = true))
         viewModel.openAlbumItem(MediaId.Remote("asset-1"))
         viewModel.closeAlbum()
         assertNull(viewModel.albumItems.value)
         assertNull(viewModel.openAlbumItemId.value)
         viewModel.openAlbum("a2")
         assertEquals(listOf(MediaId.Remote("asset-2")), awaitAlbumItemIds())
-        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false), viewModel.albumGridAnchor.value)
+        assertEquals(GridAnchor(itemId = null, pinnedToBottom = false, revealRequest = 2), viewModel.albumGridAnchor.value)
         assertEquals(ZoomLevel.LARGE, viewModel.albumZoomLevel.value)
     }
 
@@ -192,16 +228,40 @@ class AlbumsViewModelTest {
         viewModel.openAlbum("a1")
         viewModel.openAlbumItem(MediaId.Remote("asset-1"))
         assertEquals(MediaId.Remote("asset-1"), viewModel.openAlbumItemId.value)
+        val opened = viewModel.albumGridAnchor.value.revealRequest
         viewModel.closeAlbumItem(MediaId.Remote("asset-1"))
         assertNull(viewModel.openAlbumItemId.value)
-        assertEquals(GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = false), viewModel.albumGridAnchor.value)
+        assertEquals(
+            GridAnchor(MediaId.Remote("asset-1"), pinnedToBottom = false, revealRequest = opened + 1),
+            viewModel.albumGridAnchor.value,
+        )
+    }
+
+    @Test fun `a report older than closeAlbumItem is dropped`() {
+        storeAlbum("a1", "asset-1")
+        viewModel.openAlbum("a1")
+        val before = viewModel.albumGridAnchor.value.revealRequest
+        viewModel.closeAlbumItem(MediaId.Remote("asset-1"))
+        val closed = viewModel.albumGridAnchor.value
+        viewModel.anchorAlbumGrid(GridAnchor(itemId = null, pinnedToBottom = true, revealRequest = before))
+        assertEquals(closed, viewModel.albumGridAnchor.value)
+    }
+
+    @Test fun `the album grid's own reports keep the reveal request`() {
+        storeAlbum("a1", "asset-1")
+        viewModel.openAlbum("a1")
+        val report = viewModel.albumGridAnchor.value.copy(itemId = MediaId.Remote("asset-1"), pinnedToBottom = true)
+        viewModel.anchorAlbumGrid(report)
+        assertEquals(report, viewModel.albumGridAnchor.value)
+        viewModel.closeAlbumItem(MediaId.Remote("asset-1"))
+        assertEquals(report.revealRequest + 1, viewModel.albumGridAnchor.value.revealRequest)
     }
 
     @Test fun `an open album's items come from the server and are stored`() {
         viewModel.save(working)
         awaitConnection(working)
         viewModel.openAlbum("a1")
-        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it?.size == 3 } } }
+        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it?.items?.size == 3 } } }
         assertTrue(albumFile("a1").exists())
     }
 

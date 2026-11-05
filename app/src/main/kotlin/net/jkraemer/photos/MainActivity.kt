@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -54,9 +55,10 @@ import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.LocationAsk
 import net.jkraemer.photos.core.MediaAccess
 import net.jkraemer.photos.core.MediaItem
-import net.jkraemer.photos.media.AlbumInfoSource
-import net.jkraemer.photos.media.AlbumTextRecognizer
+import net.jkraemer.photos.immich.ImmichConnection
+import net.jkraemer.photos.immich.MediaStoreLocalFiles
 import net.jkraemer.photos.media.GeocoderPlaceNames
+import net.jkraemer.photos.media.LibraryRepository
 import net.jkraemer.photos.media.LocalMediaSources
 import net.jkraemer.photos.media.MediaSources
 import net.jkraemer.photos.media.MediaStoreMetadataSource
@@ -64,6 +66,8 @@ import net.jkraemer.photos.media.MediaStoreRepository
 import net.jkraemer.photos.media.MediaThumbnailFetcher
 import net.jkraemer.photos.media.MediaThumbnailKeyer
 import net.jkraemer.photos.media.MlKitTextRecognizer
+import net.jkraemer.photos.media.PhoneOrServerInfoSource
+import net.jkraemer.photos.media.PhoneOrServerTextRecognizer
 import net.jkraemer.photos.media.mapIntent
 import net.jkraemer.photos.media.localUriOf
 import net.jkraemer.photos.media.shareFile
@@ -142,14 +146,25 @@ class MainActivity : ComponentActivity() {
                         // the activity and would leak it on every rotation.
                         val viewModel: PhotosViewModel = viewModel(
                             factory = viewModelFactory {
-                                initializer { PhotosViewModel(MediaStoreRepository(this[APPLICATION_KEY]!!.contentResolver)) }
+                                initializer {
+                                    val application = this[APPLICATION_KEY] as PhotosApplication
+                                    val resolver = application.contentResolver
+                                    val library = LibraryRepository(
+                                        MediaStoreRepository(resolver) { application.zone.value },
+                                        application.timelineRepository,
+                                        MediaStoreLocalFiles(resolver),
+                                        application.captureOffsets::offsetOf,
+                                        application.zone,
+                                    )
+                                    PhotosViewModel(library)
+                                }
                             },
                         )
                         val albumsViewModel: AlbumsViewModel = viewModel(
                             factory = viewModelFactory {
                                 initializer {
                                     val application = this[APPLICATION_KEY] as PhotosApplication
-                                    AlbumsViewModel(application.albumRepository, application.connectionStore, application.connection)
+                                    AlbumsViewModel(application.albumRepository, application.timelineRepository, application.connectionStore, application.connection)
                                 }
                             },
                         )
@@ -185,7 +200,7 @@ class MainActivity : ComponentActivity() {
         }
         val albumsShown = section == Section.ALBUMS && !showsForm
         Box(Modifier.fillMaxSize()) {
-            KeptSection(shown = section == Section.LIBRARY) { LibraryScreen(photos) }
+            KeptSection(shown = section == Section.LIBRARY) { LibraryScreen(photos, connection) }
             if (connection != null) {
                 // Each visit shows the stored list and refreshes it from the server.
                 if (albumsShown) LaunchedEffect(connection) { albums.loadAlbums() }
@@ -260,19 +275,29 @@ class MainActivity : ComponentActivity() {
         ) { content() }
     }
 
+    /** Labels in [zone], the one the labelled list is ordered in, so labels and order always agree. */
     @Composable
-    private fun rememberDateLabels(): DateLabels {
+    private fun rememberDateLabels(zone: ZoneId): DateLabels {
         val locale = LocalConfiguration.current.locales[0]
-        return remember(locale) { DateLabels(locale, ZoneId.systemDefault()) }
+        return remember(locale, zone) { DateLabels(locale, zone) }
     }
 
+    /** The camera roll, merged with [connection]'s timeline, which is refreshed each time the app comes to the front. */
     @Composable
-    private fun LibraryScreen(viewModel: PhotosViewModel) {
-        val items = viewModel.timeline.collectAsStateWithLifecycle().value ?: return
+    private fun LibraryScreen(viewModel: PhotosViewModel, connection: ImmichConnection?) {
+        // Also right after a connection is saved; without one there is no server to ask.
+        LifecycleStartEffect(connection) {
+            if (connection != null) viewModel.refresh()
+            onStopOrDispose {}
+        }
+        val timeline = viewModel.timeline.collectAsStateWithLifecycle().value ?: return
+        val items = timeline.items
         val level by viewModel.zoomLevel.collectAsStateWithLifecycle()
         val anchor by viewModel.gridAnchor.collectAsStateWithLifecycle()
         val openItemId by viewModel.openItemId.collectAsStateWithLifecycle()
-        val labels = rememberDateLabels()
+        val labels = rememberDateLabels(timeline.zone)
+        val sources = LocalMediaSources.current
+        val text = remember(sources) { phoneOrServerTextRecognizer(sources) }
         // The detail view overlays the grid, so the grid keeps its scroll
         // state underneath and only needs the last viewed item as its anchor.
         Box(Modifier.fillMaxSize()) {
@@ -292,8 +317,8 @@ class MainActivity : ComponentActivity() {
                     labels,
                     onClose = viewModel::close,
                     actions = detailActions,
-                    info = infoSource,
-                    text = textRecognizer,
+                    info = phoneOrServerInfoSource,
+                    text = text,
                     locationGranted = locationGranted,
                 )
             }
@@ -303,17 +328,19 @@ class MainActivity : ComponentActivity() {
     /** [album]'s items in the timeline grid, with the Library's detail view minus trash; see [AlbumScreen] for [shown]. */
     @Composable
     private fun AlbumSection(albums: AlbumsViewModel, album: ImmichAlbum, shown: Boolean) {
-        val items by albums.albumItems.collectAsStateWithLifecycle()
+        val timeline by albums.albumItems.collectAsStateWithLifecycle()
+        val items = timeline?.items
         val level by albums.albumZoomLevel.collectAsStateWithLifecycle()
         val anchor by albums.albumGridAnchor.collectAsStateWithLifecycle()
         val openItemId by albums.openAlbumItemId.collectAsStateWithLifecycle()
         val sources = LocalMediaSources.current
-        val text = remember(sources) { albumTextRecognizer(sources) }
+        val text = remember(sources) { phoneOrServerTextRecognizer(sources) }
         AlbumScreen(
             album,
             items,
             level,
-            rememberDateLabels(),
+            // Nothing is labelled until the items arrive, with their zone.
+            rememberDateLabels(timeline?.zone ?: (application as PhotosApplication).zone.value),
             anchor,
             onAnchorChange = albums::anchorAlbumGrid,
             onLevelChange = albums::setAlbumZoomLevel,
@@ -321,7 +348,7 @@ class MainActivity : ComponentActivity() {
             onOpen = albums::openAlbumItem,
             onCloseItem = albums::closeAlbumItem,
             actions = detailActions,
-            info = albumInfoSource,
+            info = phoneOrServerInfoSource,
             text = text,
             locationGranted = locationGranted,
             coverCandidates = rememberCoverCandidates(items),
@@ -406,13 +433,13 @@ class MainActivity : ComponentActivity() {
     // Application objects only, as for infoSource.
     private val textRecognizer by lazy { MlKitTextRecognizer(applicationContext.contentResolver) }
 
-    /** The info panel's source in an album: the phone's file where there is one, else the server's details. */
-    private val albumInfoSource by lazy {
-        AlbumInfoSource(infoSource, (application as PhotosApplication).albumRepository::details)
+    /** The info panel's source: the phone's file where there is one, else the server's details. */
+    private val phoneOrServerInfoSource by lazy {
+        PhoneOrServerInfoSource(infoSource, (application as PhotosApplication).albumRepository::details)
     }
 
-    /** Reads text in an album's photos; [sources] fetches the previews of server-only ones. */
-    private fun albumTextRecognizer(sources: MediaSources) = AlbumTextRecognizer(textRecognizer, applicationContext, sources)
+    /** Reads text in photos; [sources] fetches the previews of server-only ones. */
+    private fun phoneOrServerTextRecognizer(sources: MediaSources) = PhoneOrServerTextRecognizer(textRecognizer, applicationContext, sources)
 
     override fun onResume() {
         super.onResume()

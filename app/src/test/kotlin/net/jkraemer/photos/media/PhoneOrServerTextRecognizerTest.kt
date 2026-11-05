@@ -25,12 +25,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
-class AlbumTextRecognizerTest {
+class PhoneOrServerTextRecognizerTest {
     private val at = Instant.parse("2026-10-22T08:00:00Z")
     private val sources = MediaSources(ImmichClient(OkHttpClient()) { ImmichConnection("https://immich.areca.cx", "secret-key") })
     private val requests = mutableListOf<ImageRequest>()
     private val read = mutableListOf<Bitmap>()
-    private val recognizer = AlbumTextRecognizer(
+    private val recognizer = PhoneOrServerTextRecognizer(
         FakeTextRecognizer(text = { "library text of ${it.id.key}" }),
         RuntimeEnvironment.getApplication(),
         sources,
@@ -39,7 +39,7 @@ class AlbumTextRecognizerTest {
 
     @Before fun images() = useFakeImages(width = 1440, height = 1080, requests = requests)
 
-    @Test fun `album items on the phone are read like the library's`() = runBlocking {
+    @Test fun `items on the phone are read from the phone's file`() = runBlocking {
         assertEquals("library text of abc", recognizer.recognise(remoteItem("abc", at, localTwin = 7)))
         assertEquals("library text of 5", recognizer.recognise(item(5, at)))
         assertEquals(emptyList<ImageRequest>(), requests)

@@ -43,21 +43,24 @@ private const val FILE_PROVIDER_AUTHORITY = "net.jkraemer.photos.files"
  * is; a server-only item's original is downloaded through [http] (which adds
  * the API key) to `cacheDir/shared`, named as on the server. Only the latest
  * download is kept: share targets may read the file after the sheet closes,
- * so it is deleted on the next share rather than right away.
+ * so it is deleted on the next share rather than right away. It is typed as
+ * the server's original, when the server says.
  * Throws [IOException] when the download fails.
  */
 suspend fun shareFile(item: MediaItem, client: ImmichClient, http: OkHttpClient, context: Context): Intent {
     if (localUriOf(item) != null) return shareIntent(item)
     val assetId = (item.id as MediaId.Remote).assetId
-    val serverName = try {
-        client.assetDetails(assetId).originalFileName
+    val details = try {
+        client.assetDetails(assetId)
     } catch (_: IOException) {
         // Without an answer it can read, the file is named after the asset.
         null
     }
+    // The item's type may be a guess by kind; the server knows the original's.
+    val mimeType = details?.mimeType ?: item.mimeType
     // A name from the server never reaches outside the directory, nor names the directory itself.
-    val name = serverName?.let { File(it).name }?.takeUnless { it.isBlank() || it.all { c -> c == '.' } }
-        ?: "$assetId.${MimeTypeMap.getSingleton().getExtensionFromMimeType(item.mimeType) ?: "bin"}"
+    val name = details?.originalFileName?.let { File(it).name }?.takeUnless { it.isBlank() || it.all { c -> c == '.' } }
+        ?: "$assetId.${MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "bin"}"
     val file = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "shared")
         dir.listFiles()?.forEach { it.delete() }
@@ -74,7 +77,7 @@ suspend fun shareFile(item: MediaItem, client: ImmichClient, http: OkHttpClient,
         }
         file
     }
-    return shareIntent(FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, file), item.mimeType)
+    return shareIntent(FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, file), mimeType)
 }
 
 /**

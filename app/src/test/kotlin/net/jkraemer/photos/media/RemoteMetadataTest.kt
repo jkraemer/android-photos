@@ -62,30 +62,30 @@ class RemoteMetadataTest {
 
     private val library = FakeInfoSource(metadata = { MediaMetadata("library-${it.id.key}.jpg", it.mimeType) })
 
-    @Test fun `album items on the phone read their metadata like the library`() = runBlocking {
-        val source = AlbumInfoSource(library) { error("no server call for a local file") }
+    @Test fun `items on the phone read their metadata from the phone's file`() = runBlocking {
+        val source = PhoneOrServerInfoSource(library) { error("no server call for a local file") }
         assertEquals("library-abc.jpg", source.metadata(remoteItem("abc", at, localTwin = 7), withLocation = true).displayName)
         assertEquals("library-5.jpg", source.metadata(item(5, at), withLocation = true).displayName)
     }
 
-    @Test fun `server-only album items read the server's details`() = runBlocking {
+    @Test fun `server-only items read the server's details`() = runBlocking {
         val asked = mutableListOf<String>()
-        val source = AlbumInfoSource(library) { asked += it; details }
+        val source = PhoneOrServerInfoSource(library) { asked += it; details }
         val video = remoteItem("abc", at, MediaKind.VIDEO, durationMs = 65_000)
         assertEquals(remoteMetadata(details, 65_000), source.metadata(video, withLocation = false))
         assertEquals(listOf("abc"), asked)
     }
 
     @Test fun `server-only details that cannot be fetched leave the panel with what the item knows`() = runBlocking {
-        val source = AlbumInfoSource(library) { throw IOException("offline") }
+        val source = PhoneOrServerInfoSource(library) { throw IOException("offline") }
         assertEquals(MediaMetadata("", "image/jpeg"), source.metadata(remoteItem("abc", at), withLocation = true))
     }
 
     @Test fun `server details that cannot be read leave the panel with what the item knows`() = runBlocking {
         // What the client throws for a 2xx answer it cannot parse.
-        val garbled = AlbumInfoSource(library) { throw ImmichException("/api/assets/abc: unreadable answer", JSONException("not an asset")) }
+        val garbled = PhoneOrServerInfoSource(library) { throw ImmichException("/api/assets/abc: unreadable answer", JSONException("not an asset")) }
         assertEquals(MediaMetadata("", "image/jpeg"), garbled.metadata(remoteItem("abc", at), withLocation = true))
-        val badDate = AlbumInfoSource(library) {
+        val badDate = PhoneOrServerInfoSource(library) {
             throw ImmichException("/api/assets/abc: unreadable answer", DateTimeParseException("not a date", "yesterday", 0))
         }
         assertEquals(MediaMetadata("", "image/jpeg"), badDate.metadata(remoteItem("abc", at), withLocation = true))

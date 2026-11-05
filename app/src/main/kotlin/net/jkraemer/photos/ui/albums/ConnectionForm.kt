@@ -75,7 +75,7 @@ fun ConnectionForm(
             modifier = Modifier.fillMaxWidth(),
         )
         Text(
-            "Create a key in Immich: Account settings → API keys. It needs album.read, asset.read, asset.view and asset.download.",
+            "Create a key in Immich: Account settings → API keys. It needs album.read, asset.read, asset.view, asset.download and stack.read.",
             style = MaterialTheme.typography.bodyMedium,
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }

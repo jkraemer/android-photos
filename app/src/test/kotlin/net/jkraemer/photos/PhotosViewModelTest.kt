@@ -1,6 +1,7 @@
 package net.jkraemer.photos
 
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -11,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import net.jkraemer.photos.core.MediaId
+import net.jkraemer.photos.media.MediaRepository
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhotosViewModelTest {
@@ -23,9 +25,9 @@ class PhotosViewModelTest {
     @Test fun `timeline follows the repository`() {
         val repository = FakeMediaRepository(items)
         val viewModel = PhotosViewModel(repository)
-        assertEquals(items, viewModel.timeline.value)
+        assertEquals(items, viewModel.timeline.value?.items)
         repository.set(items.take(1))
-        assertEquals(items.take(1), viewModel.timeline.value)
+        assertEquals(items.take(1), viewModel.timeline.value?.items)
     }
 
     @Test fun `close pins to bottom when the newest item was last viewed`() {
@@ -34,13 +36,54 @@ class PhotosViewModelTest {
         assertEquals(MediaId.Local(3), viewModel.openItemId.value)
         viewModel.close(MediaId.Local(3))
         assertEquals(null, viewModel.openItemId.value)
-        assertEquals(GridAnchor(MediaId.Local(3), pinnedToBottom = true), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(MediaId.Local(3), pinnedToBottom = true, revealRequest = 1), viewModel.gridAnchor.value)
         viewModel.close(MediaId.Local(2))
-        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(MediaId.Local(2), pinnedToBottom = false, revealRequest = 2), viewModel.gridAnchor.value)
         viewModel.close(null)
-        assertEquals(GridAnchor(null, pinnedToBottom = true), viewModel.gridAnchor.value)
+        assertEquals(GridAnchor(null, pinnedToBottom = true, revealRequest = 3), viewModel.gridAnchor.value)
+    }
+
+    @Test fun `a report older than close is dropped`() {
+        val viewModel = PhotosViewModel(FakeMediaRepository(items))
+        viewModel.close(MediaId.Local(2))
+        val closed = viewModel.gridAnchor.value
+        viewModel.anchorGrid(GridAnchor(MediaId.Local(1), pinnedToBottom = true, revealRequest = 0))
+        assertEquals(closed, viewModel.gridAnchor.value)
+    }
+
+    @Test fun `the grid's own reports keep the reveal request`() {
+        val viewModel = PhotosViewModel(FakeMediaRepository(items))
+        viewModel.close(MediaId.Local(2))
+        val report = GridAnchor(MediaId.Local(1), pinnedToBottom = false, revealRequest = 1)
+        viewModel.anchorGrid(report)
+        assertEquals(report, viewModel.gridAnchor.value)
+        viewModel.close(MediaId.Local(1))
+        assertEquals(GridAnchor(MediaId.Local(1), pinnedToBottom = false, revealRequest = 2), viewModel.gridAnchor.value)
     }
 
     @Test fun `launches at LARGE`() =
         assertEquals(net.jkraemer.photos.core.ZoomLevel.LARGE, PhotosViewModel(FakeMediaRepository(items)).zoomLevel.value)
+
+    @Test fun `refresh asks the repository once while one runs`() {
+        val repository = object : MediaRepository {
+            var asked = 0
+            var running = CompletableDeferred<Unit>()
+
+            override fun timeline() = FakeMediaRepository(items).timeline()
+
+            override suspend fun refresh() {
+                asked++
+                running.await()
+            }
+        }
+        val viewModel = PhotosViewModel(repository)
+        viewModel.refresh()
+        viewModel.refresh()
+        assertEquals(1, repository.asked)
+
+        repository.running.complete(Unit)
+        repository.running = CompletableDeferred()
+        viewModel.refresh()
+        assertEquals(2, repository.asked)
+    }
 }

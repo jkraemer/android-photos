@@ -2,6 +2,7 @@ package net.jkraemer.photos
 
 import coil3.ImageLoader
 import coil3.ColorImage
+import coil3.EventListener
 import coil3.Image
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
@@ -10,6 +11,7 @@ import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.test.FakeImageLoaderEngine
 import java.io.IOException
+import kotlinx.coroutines.awaitCancellation
 import org.robolectric.RuntimeEnvironment
 
 /**
@@ -46,4 +48,28 @@ fun useFailingImages() {
         .default { chain -> ErrorResult(null, chain.request, IOException("offline")) }
         .build()
     SingletonImageLoader.setUnsafe(ImageLoader.Builder(RuntimeEnvironment.getApplication()).components { add(engine) }.build())
+}
+
+/**
+ * Makes every image request wait until it is cancelled, the way a slow
+ * server does. Each request is added to [started], each cancelled one to
+ * [cancelled].
+ */
+@OptIn(DelicateCoilApi::class)
+fun usePendingImages(
+    started: MutableList<ImageRequest>,
+    cancelled: MutableList<ImageRequest>,
+) {
+    val pending = Interceptor { chain ->
+        synchronized(started) { started += chain.request }
+        awaitCancellation()
+    }
+    val listener = object : EventListener() {
+        override fun onCancel(request: ImageRequest) {
+            synchronized(cancelled) { cancelled += request }
+        }
+    }
+    SingletonImageLoader.setUnsafe(
+        ImageLoader.Builder(RuntimeEnvironment.getApplication()).components { add(pending) }.eventListener(listener).build(),
+    )
 }

@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.awaitClose
@@ -21,13 +22,17 @@ import kotlinx.coroutines.flow.merge
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.Timeline
 import net.jkraemer.photos.core.captureInstant
 import net.jkraemer.photos.core.inTimelineOrder
 
-/** The camera roll as a live timeline. */
+/** A live timeline of photos and videos. */
 interface MediaRepository {
     /** Emits the full timeline once on collection and again after every change. */
-    fun timeline(): Flow<List<MediaItem>>
+    fun timeline(): Flow<Timeline>
+
+    /** Brings in what changed outside MediaStore (the server's timeline); MediaStore changes arrive by themselves. */
+    suspend fun refresh() {}
 }
 
 /**
@@ -45,10 +50,14 @@ fun ContentResolver.mediaStoreChanges(): Flow<Unit> = callbackFlow {
     awaitClose { unregisterContentObserver(observer) }
 }.debounce(300)
 
-class MediaStoreRepository(private val resolver: ContentResolver) : MediaRepository {
+/**
+ * The camera roll, in timeline order in the phone's [zone] as each query finds it. A change of zone does
+ * not query again: the Library orders the camera roll again in the new zone.
+ */
+class MediaStoreRepository(private val resolver: ContentResolver, private val zone: () -> ZoneId) : MediaRepository {
     private val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
-    override fun timeline(): Flow<List<MediaItem>> =
+    override fun timeline(): Flow<Timeline> =
         // The first query runs at once (launch shows the newest photos without
         // delay); later ones wait out the burst of notifications one saved
         // photo fires.
@@ -59,10 +68,11 @@ class MediaStoreRepository(private val resolver: ContentResolver) : MediaReposit
 
     // Without QUERY_ARG_MATCH_PENDING/TRASHED, MediaStore leaves pending and
     // trashed rows out by itself.
-    private fun query(): List<MediaItem> =
-        resolver.query(collection, PROJECTION, SELECTION, SELECTION_ARGS, null)
-            ?.use { itemsFrom(it) }
-            .orEmpty()
+    private fun query(): Timeline {
+        val zone = zone()
+        val items = resolver.query(collection, PROJECTION, SELECTION, SELECTION_ARGS, null)?.use { itemsFrom(it, zone) }
+        return Timeline(items.orEmpty(), zone)
+    }
 
     companion object {
         val PROJECTION = arrayOf(
@@ -82,7 +92,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) : MediaReposit
             "${FileColumns.MIME_TYPE} != ?"
         val SELECTION_ARGS = arrayOf("DCIM/Camera/", "image/x-adobe-dng")
 
-        fun itemsFrom(cursor: Cursor): List<MediaItem> {
+        fun itemsFrom(cursor: Cursor, zone: ZoneId): List<MediaItem> {
             val id = cursor.getColumnIndexOrThrow(FileColumns._ID)
             val type = cursor.getColumnIndexOrThrow(FileColumns.MEDIA_TYPE)
             val mime = cursor.getColumnIndexOrThrow(FileColumns.MIME_TYPE)
@@ -104,7 +114,7 @@ class MediaStoreRepository(private val resolver: ContentResolver) : MediaReposit
                     ),
                 )
             }
-            return items.inTimelineOrder()
+            return items.inTimelineOrder(zone)
         }
     }
 }

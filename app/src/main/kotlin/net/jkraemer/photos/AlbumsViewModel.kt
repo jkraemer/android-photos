@@ -14,18 +14,21 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.MediaId
-import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.core.Timeline
 import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.immich.AlbumRepository
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichConnection
+import net.jkraemer.photos.immich.TimelineRepository
 
 /**
  * The Albums side's state. [activeConnection] is the application's, which the
  * HTTP client reads on every request, so a connection saved here works at once.
+ * [timeline] is the Library's server timeline, which goes with its server.
  */
 class AlbumsViewModel(
     private val repository: AlbumRepository,
+    private val timeline: TimelineRepository,
     private val store: ConnectionStore,
     private val activeConnection: MutableStateFlow<ImmichConnection?>,
 ) : ViewModel() {
@@ -39,10 +42,10 @@ class AlbumsViewModel(
     private val _openAlbumId = MutableStateFlow<String?>(null)
     val openAlbumId: StateFlow<String?> = _openAlbumId.asStateFlow()
 
-    private val _albumItems = MutableStateFlow<List<MediaItem>?>(null)
+    private val _albumItems = MutableStateFlow<Timeline?>(null)
 
-    /** The open album's items in timeline order; null while none is open or nothing is stored yet. */
-    val albumItems: StateFlow<List<MediaItem>?> = _albumItems.asStateFlow()
+    /** The open album's items in timeline order, with its zone; null while none is open or nothing is stored yet. */
+    val albumItems: StateFlow<Timeline?> = _albumItems.asStateFlow()
 
     // The open album's grid and detail view, apart from the Library's.
     private val _albumZoomLevel = MutableStateFlow(ZoomLevel.LARGE)
@@ -73,8 +76,8 @@ class AlbumsViewModel(
     }
 
     /**
-     * Stores [c] and loads its albums. Another server's stored albums are
-     * dropped first, so they never show as the new server's.
+     * Stores [c] and loads its albums. Another server's stored albums and
+     * timeline are dropped first, so they never show as the new server's.
      */
     fun save(c: ImmichConnection) {
         val otherServer = activeConnection.value?.let { it.serverUrl != c.serverUrl } == true
@@ -83,6 +86,7 @@ class AlbumsViewModel(
         change {
             loading?.cancelAndJoin()
             albumLoading?.cancelAndJoin()
+            if (otherServer) timeline.clear()
             withContext(Dispatchers.IO) {
                 if (otherServer) repository.clear()
                 store.save(c)
@@ -92,9 +96,10 @@ class AlbumsViewModel(
     }
 
     /**
-     * Forgets the server and its stored albums. The connection goes at once,
-     * so no new load can start; the running one is stopped before the clear,
-     * since it would store its list again after it.
+     * Forgets the server, its stored albums and its timeline, so the Library
+     * is the camera roll again. The connection goes at once, so no new load
+     * can start; the running one is stopped before the clear, since it would
+     * store its list again after it.
      */
     fun disconnect() {
         activeConnection.value = null
@@ -106,6 +111,7 @@ class AlbumsViewModel(
             loading?.cancelAndJoin()
             albumLoading?.cancelAndJoin()
             withContext(Dispatchers.IO) { repository.clear() }
+            timeline.clear()
         }
     }
 
@@ -127,7 +133,7 @@ class AlbumsViewModel(
         closeAlbum()
         _openAlbumId.value = id
         _albumZoomLevel.value = ZoomLevel.LARGE
-        _albumGridAnchor.value = ALBUM_TOP
+        revealInAlbumGrid(ALBUM_TOP)
         albumLoading = viewModelScope.launch {
             repository.albumItems(id).collect { _albumItems.value = it }
         }
@@ -144,9 +150,14 @@ class AlbumsViewModel(
         _albumZoomLevel.value = level
     }
 
-    /** The album grid reports its scroll position here as the user scrolls. */
+    /**
+     * The album grid reports its scroll position here as the user scrolls. A
+     * report stamped with an older reveal request was made before
+     * [closeAlbumItem] reached the grid and is dropped, so it cannot replace
+     * the anchor to reveal.
+     */
     fun anchorAlbumGrid(anchor: GridAnchor) {
-        _albumGridAnchor.value = anchor
+        if (anchor.revealRequest == _albumGridAnchor.value.revealRequest) _albumGridAnchor.value = anchor
     }
 
     fun openAlbumItem(id: MediaId) {
@@ -156,7 +167,12 @@ class AlbumsViewModel(
     /** Leaves the album's detail view; the album grid then shows [lastViewedId]. */
     fun closeAlbumItem(lastViewedId: MediaId?) {
         _openAlbumItemId.value = null
-        _albumGridAnchor.value = GridAnchor(lastViewedId, pinnedToBottom = false)
+        revealInAlbumGrid(GridAnchor(lastViewedId, pinnedToBottom = false))
+    }
+
+    /** Moves the album grid to [anchor], as a new reveal request. */
+    private fun revealInAlbumGrid(anchor: GridAnchor) {
+        _albumGridAnchor.value = anchor.copy(revealRequest = _albumGridAnchor.value.revealRequest + 1)
     }
 
     private companion object {

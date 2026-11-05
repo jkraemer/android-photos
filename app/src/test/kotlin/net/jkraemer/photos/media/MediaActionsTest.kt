@@ -124,6 +124,16 @@ class MediaActionsTest {
         assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
     }
 
+    @Test fun `a remote share is typed as the server's original, not as the item guessed`() {
+        // A Library server item without a search hit is guessed to be a JPEG.
+        assertEquals("image/heic", share(remoteItem("abc", Instant.EPOCH)).type)
+    }
+
+    @Test fun `a remote share without details keeps the item's type`() {
+        withoutDetails += "abc"
+        assertEquals("image/jpeg", share(remoteItem("abc", Instant.EPOCH)).type)
+    }
+
     @Test fun `a second remote share deletes the first file`() {
         withoutDetails += "def"
         val first = sharedFile(share(remoteItem("abc", Instant.EPOCH)).getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)!!)
@@ -156,7 +166,7 @@ class MediaActionsTest {
             val send = share(remoteItem("abc", Instant.EPOCH))
             assertEquals(
                 name,
-                Uri.parse("content://net.jkraemer.photos.files/shared/abc.jpg"),
+                Uri.parse("content://net.jkraemer.photos.files/shared/abc.heic"),
                 send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
             )
         }

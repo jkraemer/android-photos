@@ -2,7 +2,6 @@ package net.jkraemer.photos.core
 
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
-import java.time.Instant
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -49,6 +48,8 @@ data class InfoText(
     val dimensions: String?,
     val exposure: List<String>,
     val location: GeoPoint?,
+    /** Where the photo lives; null where that is not known (no server in play). */
+    val presence: Presence? = null,
 )
 
 private const val SEPARATOR = " · "
@@ -61,8 +62,8 @@ class InfoFormat(private val locale: Locale) {
     private val oneDecimal = DecimalFormat("0.0", symbols)
     private val signedUpToOneDecimal = DecimalFormat("+0.#;-0.#", symbols)
 
-    fun text(meta: MediaMetadata, takenAt: Instant, labels: DateLabels): InfoText = InfoText(
-        date = labels.infoDate(takenAt),
+    fun text(meta: MediaMetadata, item: MediaItem, labels: DateLabels): InfoText = InfoText(
+        date = labels.infoDate(item),
         fileName = meta.displayName,
         camera = cameraName(meta.make, meta.model),
         badge = badge(meta),
@@ -70,6 +71,7 @@ class InfoFormat(private val locale: Locale) {
         dimensions = dimensionsLine(meta),
         exposure = exposureRow(meta),
         location = meta.location,
+        presence = item.presence,
     )
 
     /** Make and model, without repeating the make when the model already starts with it. */

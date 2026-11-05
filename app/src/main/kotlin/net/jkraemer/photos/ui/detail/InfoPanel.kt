@@ -49,8 +49,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.InfoText
+import net.jkraemer.photos.core.Presence
 import net.jkraemer.photos.core.coordinates
 import net.jkraemer.photos.core.findLinks
+import net.jkraemer.photos.ui.CloudDoneIcon
+import net.jkraemer.photos.ui.CloudIcon
+import net.jkraemer.photos.ui.CloudOffIcon
 
 private val CARD_COLOR = Color(0xFF1C1C1E)
 private val CARD_SHAPE = RoundedCornerShape(16.dp)
@@ -88,8 +92,20 @@ fun InfoPanel(
     if (info == null) return
     Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card {
-            Text(info.date, Modifier.testTag("info-date"), color = Color.White, fontWeight = FontWeight.SemiBold)
-            Text(info.fileName, Modifier.testTag("info-file"), color = SECONDARY, fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(info.date, Modifier.testTag("info-date"), color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(info.fileName, Modifier.testTag("info-file"), color = SECONDARY, fontSize = 14.sp)
+                }
+                info.presence?.let { presence ->
+                    val (icon, description) = when (presence) {
+                        Presence.PHONE_AND_SERVER -> CloudDoneIcon to "On this phone and in Immich"
+                        Presence.PHONE_ONLY -> CloudOffIcon to "Only on this phone"
+                        Presence.SERVER_ONLY -> CloudIcon to "In Immich"
+                    }
+                    Icon(icon, description, Modifier.testTag("info-presence"), tint = SECONDARY)
+                }
+            }
         }
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {

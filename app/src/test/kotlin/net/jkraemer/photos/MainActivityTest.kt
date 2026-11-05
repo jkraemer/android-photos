@@ -11,10 +11,13 @@ import android.net.Uri
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -25,12 +28,22 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import net.jkraemer.photos.core.DateLabels
+import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.immich.ConnectionStore
 import net.jkraemer.photos.immich.ImmichConnection
-import net.jkraemer.photos.media.MediaStoreRepository
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -46,15 +59,29 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** MediaStore with a camera roll of [photos] photos a day apart, MediaStore ids 1 (newest) to [photos]. */
-abstract class CameraRollProvider(private val photos: Int) : ContentProvider() {
+/**
+ * MediaStore with a camera roll of [photos] photos a day apart, MediaStore ids 1 (newest) to [photos],
+ * named `PXL_<id>.jpg`; every query gets them all, in the columns it asks for.
+ */
+abstract class CameraRollProvider(private val photos: Int, private val newestMs: Long = 1_792_000_000_000L) : ContentProvider() {
     override fun onCreate() = true
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor =
-        MatrixCursor(MediaStoreRepository.PROJECTION).apply {
+        MatrixCursor(projection!!).apply {
             for (id in 1L..photos) {
-                val takenMs = 1_792_000_000_000L - (id - 1) * 86_400_000L
-                addRow(arrayOf<Any?>(id, FileColumns.MEDIA_TYPE_IMAGE, "image/jpeg", takenMs, takenMs / 1000, null))
+                val takenMs = newestMs - (id - 1) * 86_400_000L
+                val row = mapOf(
+                    FileColumns._ID to id,
+                    FileColumns.MEDIA_TYPE to FileColumns.MEDIA_TYPE_IMAGE,
+                    FileColumns.MIME_TYPE to "image/jpeg",
+                    FileColumns.DATE_TAKEN to takenMs,
+                    FileColumns.DATE_MODIFIED to takenMs / 1000,
+                    FileColumns.DURATION to null,
+                    FileColumns.DISPLAY_NAME to "PXL_$id.jpg",
+                    FileColumns.SIZE to 1_000_000L,
+                    FileColumns.RELATIVE_PATH to "DCIM/Camera/",
+                )
+                addRow(projection.map(row::getValue))
             }
         }
 
@@ -65,6 +92,25 @@ abstract class CameraRollProvider(private val photos: Int) : ContentProvider() {
 }
 
 class OnePhotoMediaProvider : CameraRollProvider(1)
+
+class TwoPhotosMediaProvider : CameraRollProvider(2)
+
+/** One photo taken at 20:00 UTC on 30 September, which is 1 October in Tokyo. */
+class MonthEndPhotoMediaProvider : CameraRollProvider(1, MONTH_END_PHOTO.toEpochMilli())
+
+private val MONTH_END_PHOTO: Instant = Instant.parse("2026-09-30T20:00:00Z")
+
+/** One photo; the query for all of the phone's files, the Library refresh's first step, waits for [refreshQuery]. */
+class RefreshHeldMediaProvider : CameraRollProvider(1) {
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
+        if (FileColumns.DISPLAY_NAME in projection.orEmpty()) refreshQuery.await()
+        return super.query(uri, projection, selection, args, order)
+    }
+
+    companion object {
+        var refreshQuery = CountDownLatch(1)
+    }
+}
 
 /** Enough photos to scroll through several screens at every zoom level. */
 class ManyPhotosMediaProvider : CameraRollProvider(300)
@@ -177,6 +223,37 @@ class MainActivityTest {
         }
     }
 
+    @Test fun `dates show in the new zone after a time zone change`() {
+        val defaultZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            useFakeImages()
+            Robolectric.setupContentProvider(MonthEndPhotoMediaProvider::class.java, MediaStore.AUTHORITY)
+            launch(connected = false).use { scenario ->
+                awaitTag("cell-1")
+                val photo = item(1, MONTH_END_PHOTO)
+                val locale = app.resources.configuration.locales[0]
+                val utc = DateLabels(locale, ZoneOffset.UTC)
+                val tokyo = DateLabels(locale, ZoneId.of("Asia/Tokyo"))
+                fun header(labels: DateLabels) = labels.header(ZoomLevel.SMALL, photo)!!.let { "${it.name} ${it.year}" }
+                scenario.onActivity { ViewModelProvider(it)[PhotosViewModel::class.java].setZoomLevel(ZoomLevel.SMALL) }
+                awaitText(header(utc))
+                // At 15 columns the row is drawn, without a node per cell; the photo is its first cell.
+                compose.onNodeWithTag("row-1").performTouchInput { click(Offset(1f, centerY)) }
+                compose.onNodeWithTag("timestamp").assertTextEquals(utc.timestamp(photo))
+
+                changeTimeZone(app, TimeZone.getTimeZone("Asia/Tokyo"))
+                compose.onNodeWithTag("timestamp").assertTextEquals(tokyo.timestamp(photo))
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                // The grid groups the photo under the new zone's month.
+                awaitText(header(tokyo))
+                compose.onNodeWithText(header(utc)).assertDoesNotExist()
+            }
+        } finally {
+            TimeZone.setDefault(defaultZone)
+        }
+    }
+
     /** Launches into the one-photo Library and waits for its cell. */
     private fun showOnePhotoLibrary(connected: Boolean): ActivityScenario<MainActivity> {
         useFakeImages()
@@ -192,7 +269,84 @@ class MainActivityTest {
     }
 
     @Test fun `the library shows without building the HTTP client while connected`() {
-        showOnePhotoLibrary(connected = true).use { assertFalse(app.httpBuilt) }
+        // The refresh builds it off the main thread; held before it does, the Library alone is left to build it.
+        RefreshHeldMediaProvider.refreshQuery = CountDownLatch(1)
+        useFakeImages()
+        Robolectric.setupContentProvider(RefreshHeldMediaProvider::class.java, MediaStore.AUTHORITY)
+        try {
+            launch(connected = true).use {
+                awaitTag("cell-1")
+                compose.waitForIdle()
+                assertFalse(app.httpBuilt)
+            }
+        } finally {
+            RefreshHeldMediaProvider.refreshQuery.countDown()
+        }
+    }
+
+    private var libraryOverviews = 0
+
+    /**
+     * How often the fake server was asked for the Library's timeline overview so far. It drains
+     * MockWebServer's request queue, so it keeps the count and is the only reader of that queue.
+     */
+    private fun libraryOverviewRequests(): Int {
+        while (true) {
+            val path = server!!.takeRequest(0, TimeUnit.MILLISECONDS)?.path ?: return libraryOverviews
+            if (path.startsWith("/api/timeline/buckets?") && "visibility=timeline" in path) libraryOverviews++
+        }
+    }
+
+    @Test fun `returning to the app refreshes the library`() {
+        showOnePhotoLibrary(connected = true).use { scenario ->
+            // The server's photo shows once the first refresh is stored; one still running when the
+            // app returns would make the next wait for the return after.
+            awaitTag("cell-$LIBRARY_ASSET")
+            assertEquals(1, libraryOverviewRequests())
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(10_000) { libraryOverviewRequests() == 2 }
+        }
+    }
+
+    @Test fun `the library shows the server's photos with the phone's`() {
+        showOnePhotoLibrary(connected = true).use {
+            awaitTag("cell-$LIBRARY_ASSET")
+            compose.onNodeWithTag("cell-1").assertExists()
+        }
+    }
+
+    @Test fun `a photo backed up on the server cannot be deleted, a phone-only one can`() {
+        useFakeImages()
+        Robolectric.setupContentProvider(TwoPhotosMediaProvider::class.java, MediaStore.AUTHORITY)
+        // PXL_1.jpg as the camera roll has it: same name, size and capture time.
+        val twin = """
+            {"id":"twin-1","originalFileName":"PXL_1.jpg","originalMimeType":"image/jpeg","fileCreatedAt":"2026-10-14T17:46:40Z",
+             "localDateTime":"2026-10-14T19:46:40Z","updatedAt":"2026-10-14T18:00:00Z","isTrashed":false,
+             "exifInfo":{"fileSizeInByte":1000000}}"""
+        launch(connected = true, fakeImmichServer(namedHits = listOf(twin))).use { scenario ->
+            awaitTag("cell-$LIBRARY_ASSET")
+
+            compose.onNodeWithTag("cell-1").performClick()
+            compose.onNodeWithContentDescription("Share").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Delete").assertDoesNotExist()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+            compose.onNodeWithTag("cell-2").performClick()
+            compose.onNodeWithContentDescription("Delete").assertIsDisplayed()
+        }
+    }
+
+    @Test fun `a connection made in the form refreshes the library`() {
+        launch(connected = false).use {
+            compose.onNodeWithTag("section-albums").performClick()
+            compose.onNodeWithText("Server URL").performTextInput(server!!.serverUrl())
+            compose.onNodeWithText("API key").performTextInput("test-key")
+            compose.onNodeWithText("Connect").performClick()
+            // The album list shows once the screen has the connection, and with it the Library.
+            awaitText("Trip 2026")
+            compose.waitUntil(10_000) { libraryOverviewRequests() == 1 }
+        }
     }
 
     @Test fun `the library keeps its scroll position while albums show`() {

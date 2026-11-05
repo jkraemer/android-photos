@@ -3,7 +3,7 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 An iOS-style camera roll (`net.jkraemer.photos`): a vertical timeline grid of
-`DCIM/Camera/` with four pinch zoom levels, and a detail view with film strip,
+`DCIM/Camera/` with three pinch zoom levels, and a detail view with film strip,
 share and trash. Kotlin, Compose, minSdk 35.
 
 ## Commands
@@ -39,8 +39,13 @@ produces an unsigned APK.
   `InfoFormat`, `placeName`, `geoUri`, `panelOpenAfterDrag`);
   `Immich.kt` holds the albums' model and rules (`ServerVersion`,
   `ImmichAlbum`, `ImmichAsset`, `ImmichAssetDetails`, `matchLocalTwin`,
-  `albumItems`, `albumsInDisplayOrder`, `nextCover`); `MediaId` is `Local`
-  (MediaStore id) or `Remote` (Immich asset id).
+  `albumItems`, `albumsInDisplayOrder`, `nextCover`);
+  `LibraryTimeline.kt` merges the Library (`ServerTimeline`, `libraryItems`:
+  twins once, DNGs and hidden stack members out; `monthsToReload`);
+  `GridRows`/`cellSpans` turn the grid's entries into the lazy grid's
+  lines (a cell each, or whole rows at 15 columns) and split a row's width;
+  `MediaId` is `Local` (MediaStore id) or `Remote` (Immich asset id);
+  `Presence` says whether an item is on the phone, the server or both.
 - **`app`** touches the system: `MediaStoreRepository` (query + observer
   flow), `MediaThumbnailFetcher` (Coil, via `ContentResolver.loadThumbnail`),
   `MediaActions` (share, trash request, map intent), `MediaStoreMetadataSource`
@@ -48,11 +53,14 @@ produces an unsigned APK.
   `MlKitTextRecognizer`,
   `PermissionGate`, `GridScreen`, `DetailScreen`, `FilmStrip`, `InfoPanel`,
   `ImmichClient` (server API), `ConnectionStore`, `ApiKeyInterceptor`,
-  `AlbumRepository` (stored albums), `MediaStoreLocalFiles`, `MediaSources`
-  (phone file or server, per item), `AlbumInfoSource`, `AlbumTextRecognizer`,
+  `AlbumRepository` (stored albums), `TimelineRepository` (stored server
+  timeline), `StoredJson` (their files), `LibraryRepository` (camera roll +
+  server timeline), `ExifCaptureOffsets`, `MediaStoreLocalFiles`, `MediaSources`
+  (phone file or server, per item), `PhoneOrServerInfoSource`,
+  `PhoneOrServerTextRecognizer`,
   `AlbumsViewModel`, `SectionSwitch`, `AlbumsScreen`, `AlbumScreen`,
-  `ConnectionForm`; `PhotosApplication` owns the connection, the HTTP client
-  and the caches,
+  `ConnectionForm`; `PhotosApplication` owns the connection, the HTTP client,
+  the caches, the `TimelineRepository` and the `ExifCaptureOffsets`,
   `VideoPage`. `MainActivity` is the composition
   root; the detail view overlays the grid, and a hidden section (Library or
   Albums) stays composed but unmeasured, so each grid keeps its scroll state.
@@ -65,8 +73,26 @@ produces an unsigned APK.
 - **`GridScreen` lays out from the built model's level, not the requested
   one.** Switching columns before the new entries exist scrolls the old grid
   and loses the position the new model is about to restore.
-- **`GridScreen` ignores an anchor equal to the one it last reported.** The
-  caller echoes reports back; acting on the echo would yank the grid mid-fling.
+- **At 15 columns `GridScreen` draws each row as one canvas** (`ThumbnailRow`),
+  so the lazy grid's items are rows, not cells. A composed cell per
+  thumbnail (Box, `AsyncImage`, semantics) made every row scrolling in cost
+  15 small UI trees, and a fling could not keep up. Drawn cells have no
+  semantics nodes (TalkBack opens photos at 3 or 5 columns); taps, pinch
+  focus and anchors map positions through `GridRows` and `cellSpans`, which
+  split a row exactly like a lazy grid splits its columns. The rows depend on
+  the column count, so a width change lays the timeline out in new rows and
+  keeps the top row's items in view. The timeline itself is built outside
+  `BoxWithConstraints`, which a hidden section never measures, so it stays
+  current while hidden. A row enqueues its Coil requests on the main thread
+  when remembered, meant to let memory-cache hits draw in its first frame
+  (not verified on the device yet).
+- **`GridScreen` moves only on a changed `GridAnchor.revealRequest`.** The
+  caller echoes reports back, and mid-fling an echo can be older than the
+  latest report; its own reports carry the request unchanged, so even a stale
+  one never moves the grid. Whoever sets an anchor from outside (closing the
+  detail view, opening an album) increments the request; the view models
+  drop a report stamped with an older request, since it was made before the
+  request reached the grid and would replace the anchor to reveal.
 - **`DetailScreen` reads items through `rememberUpdatedState` inside
   `BoxWithConstraints`.** The pager's page count updates before that
   subcomposition, so a captured list goes out of bounds when an item arrives.
@@ -114,6 +140,19 @@ produces an unsigned APK.
     'cct' is not registered", no DataTransport job in `dumpsys jobscheduler`,
     and no `common.telemetry.service.START` bind in logcat after the run.
 - **The APK is `arm64-v8a` only**, for the size of ML Kit's native library.
+- **No phone file outside `DCIM/Camera/` is ever changed or deleted** (Jens's
+  rule, for later features too). Copies elsewhere (Syncthing) are there on
+  purpose; they are only read, to spare downloads.
+- **The Library's server timeline refreshes on every return to the
+  foreground** (`LifecycleStartEffect` in `LibraryScreen`), never blocking:
+  the stored timeline shows first. A refresh is the overview with its ETag,
+  one changed-since metadata search (watermark from the server's `Date`), and
+  only the months either marks. A rotation is an ON_START too; single-flight
+  in `PhotosViewModel` and `TimelineRepository` keeps it to one at a time.
+  Stored data names its server: another server's is never shown or refreshed
+  from, and a refresh whose server is switched meanwhile stores nothing. It
+  lives in `filesDir/immich-timeline`, apart from albums' `filesDir/immich`:
+  clearing it deletes every file there.
 - **The detail view follows its item by id.** Other apps (Immich freeing
   space) remove items while it is open; it then lands on the older neighbour.
 

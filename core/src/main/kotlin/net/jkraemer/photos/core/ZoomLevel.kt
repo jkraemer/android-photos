@@ -4,24 +4,23 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** How a zoom level tells the viewer where in time they are. */
-enum class DateContext { FLOATING_DAY, FLOATING_MONTH, MONTH_HEADERS, YEAR_HEADERS }
+enum class DateContext { FLOATING_DAY, FLOATING_MONTH, MONTH_HEADERS }
 
-/** The four grid densities, from closest (largest thumbnails) to farthest. */
+/** The three grid densities, from closest (largest thumbnails) to farthest. */
 enum class ZoomLevel(
     val portraitColumns: Int,
     val dateContext: DateContext,
     val gapDp: Int,
-    val showsVideoDuration: Boolean,
+    val showsBadges: Boolean,
 ) {
     LARGE(3, DateContext.FLOATING_DAY, 2, true),
     MEDIUM(5, DateContext.FLOATING_MONTH, 2, true),
-    SMALL(15, DateContext.MONTH_HEADERS, 1, false),
-    TINY(30, DateContext.YEAR_HEADERS, 0, false);
+    SMALL(15, DateContext.MONTH_HEADERS, 1, false);
 
     /** One level fewer columns, clamped at [LARGE]. */
     fun closer(): ZoomLevel = entries[max(ordinal - 1, 0)]
 
-    /** One level more columns, clamped at [TINY]. */
+    /** One level more columns, clamped at [SMALL]. */
     fun farther(): ZoomLevel = entries[minOf(ordinal + 1, entries.lastIndex)]
 
     /**

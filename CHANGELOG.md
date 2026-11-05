@@ -11,6 +11,35 @@ User-visible changes, in the spirit of [Keep a Changelog](https://keepachangelog
   its photos every 2 seconds, then shows its photos in the same timeline
   grid and detail view as the Library, without Delete. Photos also on the
   phone load from the phone; the rest is cached (2 GB).
+- With an Immich server connected, the Library shows all your photos in
+  Immich together with the phone's camera roll; a photo in both places
+  shows once. It shows at once from what was stored last time and catches
+  up with the server in the background when the app starts and each time
+  you come back to it.
+- A crossed-out cloud marks photos that are only on the phone, not backed
+  up yet.
+- Stacks show as their main photo, with a stack icon and the number of
+  photos in the stack.
+- The info panel shows where a photo is: on the phone and in Immich, only on
+  the phone, or only in Immich.
+- Days and months follow the time zone each photo was taken in, in the
+  Library and in albums; the info panel shows the local time it was taken.
+  Photos whose time zone is unknown show in the phone's time zone, and
+  follow it at once when it changes.
+
+### Changed
+
+- Delete is offered only for photos that are only on the phone.
+- The 30-column zoom level is gone; 15 columns (with month headers) is now
+  the farthest. It was too slow to be useful with a whole Immich library.
+- The 15-column grid draws its photos a row at a time, which takes far
+  less work while scrolling. TalkBack therefore opens single photos at 3 or
+  5 columns only.
+
+### Fixed
+
+- A fling through the grid keeps going instead of stopping and jumping back,
+  sometimes to the newest photo.
 
 ## [0.2.0] - 2026-10-28
 
