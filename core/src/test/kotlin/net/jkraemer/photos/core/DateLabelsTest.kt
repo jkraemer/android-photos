@@ -6,7 +6,6 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,14 +22,6 @@ class DateLabelsTest {
         assertEquals("Oktober 2026", de.floating(ZoomLevel.MEDIUM, at))
     }
 
-    @Test fun `SMALL does not float`() = assertNull(uk.floating(ZoomLevel.SMALL, at))
-
-    @Test fun `SMALL headers name the month short and its year`() {
-        assertEquals(Headline("Oct", "2026"), uk.header(ZoomLevel.SMALL, at))
-        assertEquals(Headline("Okt", "2026"), de.header(ZoomLevel.SMALL, at))
-        assertNull(uk.header(ZoomLevel.LARGE, at))
-    }
-
     @Test fun `a month heading names the month short and its year`() {
         assertEquals("Feb 2026", uk.monthHeading(YearMonth.of(2026, 2)))
         assertEquals("Okt 2026", de.monthHeading(YearMonth.of(2026, 10)))
@@ -45,7 +36,6 @@ class DateLabelsTest {
         val labels = DateLabels(Locale.UK, berlin)
         val item = item(1, Instant.parse("2026-10-31T20:00:00Z")).copy(utcOffset = ZoneOffset.ofHours(8))
         assertEquals("1 Nov 2026", labels.floating(ZoomLevel.LARGE, item))
-        assertEquals(Headline("Nov", "2026"), labels.header(ZoomLevel.SMALL, item))
         assertTrue(labels.infoDate(item).startsWith("Sunday · 1 Nov 2026 · 04:00"))
     }
 }

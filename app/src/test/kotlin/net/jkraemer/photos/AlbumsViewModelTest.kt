@@ -211,7 +211,7 @@ class AlbumsViewModelTest {
         storeAlbum("a2", "asset-2")
         viewModel.openAlbum("a1")
         awaitAlbumItemIds()
-        viewModel.setAlbumZoomLevel(ZoomLevel.SMALL)
+        viewModel.setAlbumZoomLevel(ZoomLevel.MEDIUM)
         viewModel.anchorAlbumGrid(viewModel.albumGridAnchor.value.copy(itemId = MediaId.Remote("asset-1"), pinnedToBottom = true))
         viewModel.openAlbumItem(MediaId.Remote("asset-1"))
         viewModel.closeAlbum()
