@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import coil3.request.ImageRequest
+import java.lang.ref.WeakReference
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -47,6 +48,7 @@ import net.jkraemer.photos.remoteItem
 import net.jkraemer.photos.useFakeImages
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -267,6 +269,29 @@ class MonthScreenTest {
         assertTrue(after.height > before.height)
         assertEquals(before.bottom, after.bottom, 0.5f)
         compose.onNodeWithTag("heading-2025-06").assertIsDisplayed()
+    }
+
+    @Test fun `a collage gone off screen does not hold on to the checks it was picked with`() {
+        val oct = YearMonth.of(2026, 10)
+        var checks by mutableStateOf(mapOf<MediaId, PhotoCheck>(MediaId.Remote("first") to PhotoCheck(isScreenshot = false, isDocument = null)))
+        val first = WeakReference(checks)
+        show(twoYears, checks = { checks })
+        awaitTag("tile-${idOf(oct, 2)}")
+        compose.waitForIdle()
+        compose.onNodeWithTag("months").performScrollToKey("2025-06")
+        awaitTag("tile-${idOf(YearMonth.of(2025, 6), 2)}")
+        compose.waitForIdle()
+        // Each refinement emits a new map; the months on screen are picked anew, October's collage stays cached.
+        for (n in 1..3) {
+            checks = mapOf(MediaId.Remote("later-$n") to PhotoCheck(isScreenshot = false, isDocument = null))
+            compose.waitForIdle()
+        }
+        repeat(20) {
+            if (first.get() == null) return@repeat
+            System.gc()
+            Thread.sleep(50)
+        }
+        assertNull(first.get())
     }
 
     @Test fun `months seen before show their picks at once when the view comes back`() {
