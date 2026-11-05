@@ -1,5 +1,6 @@
 package net.jkraemer.photos.core
 
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -15,6 +16,7 @@ class DateLabels(val locale: Locale, val zone: ZoneId) {
     // (e.g. Polish "październik" rather than the genitive "października").
     private val month = DateTimeFormatter.ofPattern("LLLL yyyy", locale)
     private val shortMonth = DateTimeFormatter.ofPattern("LLL", locale)
+    private val shortMonthYear = DateTimeFormatter.ofPattern("LLL yyyy", locale)
     private val year = DateTimeFormatter.ofPattern("yyyy", locale)
     private val weekday = DateTimeFormatter.ofPattern("EEEE", locale)
     private val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
@@ -39,6 +41,9 @@ class DateLabels(val locale: Locale, val zone: ZoneId) {
             DateContext.FLOATING_DAY, DateContext.FLOATING_MONTH -> null
         }
     }
+
+    /** A month view's heading ("Feb 2026"). */
+    fun monthHeading(yearMonth: YearMonth): String = shortMonthYear.format(yearMonth)
 
     /** Weekday, date and time for the info panel ("Thursday · 22 Oct 2026 · 10:00"). */
     fun infoDate(item: MediaItem): String {

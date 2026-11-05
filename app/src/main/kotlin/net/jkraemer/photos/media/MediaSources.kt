@@ -51,8 +51,15 @@ class MediaSources(
     private val serverVideoData: DataSource.Factory? = null,
 ) {
     /** A server-only item gets Immich's small thumbnail for a grid cell, its preview for a whole screen. */
-    fun thumbnail(item: MediaItem, sizePx: Int): Any? = localUriOf(item)?.let { MediaThumbnail(it, sizePx) }
-        ?: client?.let { if (sizePx > SERVER_THUMBNAIL_MAX_PX) it.previewUrl(assetId(item)) else it.thumbnailUrl(assetId(item)) }
+    fun thumbnail(item: MediaItem, sizePx: Int): Any? = sized(item, sizePx, SERVER_THUMBNAIL_MAX_PX)
+
+    /** A month collage's tile: Immich's small thumbnail only for a small tile, the preview for half or full width. */
+    fun collageTile(item: MediaItem, sizePx: Int): Any? = sized(item, sizePx, COLLAGE_THUMBNAIL_MAX_PX)
+
+    /** The phone's thumbnail at [sizePx], or the server's thumbnail up to [serverThumbnailMaxPx] and its preview beyond. */
+    private fun sized(item: MediaItem, sizePx: Int, serverThumbnailMaxPx: Int): Any? =
+        localUriOf(item)?.let { MediaThumbnail(it, sizePx) }
+            ?: client?.let { if (sizePx > serverThumbnailMaxPx) it.previewUrl(assetId(item)) else it.thumbnailUrl(assetId(item)) }
 
     /** The photo to show: the phone's file, or the server's screen-sized preview ([fullSize] for deep zoom). */
     fun photo(item: MediaItem, fullSize: Boolean): Any? = localUriOf(item)
@@ -75,6 +82,13 @@ class MediaSources(
          * needs the preview.
          */
         const val SERVER_THUMBNAIL_MAX_PX = 1024
+
+        /**
+         * A collage tile shows a photo large and alone, where the 250 px
+         * thumbnail blurs sooner than in a grid; past 1.5 times its size the
+         * tile takes the preview.
+         */
+        const val COLLAGE_THUMBNAIL_MAX_PX = 375
     }
 }
 

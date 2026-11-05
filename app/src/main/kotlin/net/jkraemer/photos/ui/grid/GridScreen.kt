@@ -560,7 +560,8 @@ private class RowThumbnails(
     override fun onAbandoned() = Unit
 }
 
-private val BADGE_TEXT = TextStyle(color = Color.White, fontSize = 12.sp, shadow = Shadow(Color.Black, blurRadius = 4f))
+/** White text with a dark shadow, readable over any photo. */
+internal val BADGE_TEXT = TextStyle(color = Color.White, fontSize = 12.sp, shadow = Shadow(Color.Black, blurRadius = 4f))
 
 /** A white icon over a dark offset copy, which stands in for the duration's text shadow and keeps it readable over any photo. */
 @Composable

@@ -1,6 +1,7 @@
 package net.jkraemer.photos.core
 
 import java.time.Instant
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
@@ -28,6 +29,11 @@ class DateLabelsTest {
         assertEquals(Headline("Oct", "2026"), uk.header(ZoomLevel.SMALL, at))
         assertEquals(Headline("Okt", "2026"), de.header(ZoomLevel.SMALL, at))
         assertNull(uk.header(ZoomLevel.LARGE, at))
+    }
+
+    @Test fun `a month heading names the month short and its year`() {
+        assertEquals("Feb 2026", uk.monthHeading(YearMonth.of(2026, 2)))
+        assertEquals("Okt 2026", de.monthHeading(YearMonth.of(2026, 10)))
     }
 
     @Test fun `timestamp is local date and time`() = assertEquals("22 Oct 2026, 14:03", uk.timestamp(at))
