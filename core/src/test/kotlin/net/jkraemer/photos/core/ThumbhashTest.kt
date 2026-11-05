@@ -10,17 +10,6 @@ import org.junit.Test
 class ThumbhashTest {
     private val real = "6AcGBQBJWXiICHinaHh2aKqvte95"
 
-    /** A portrait hash with the given average colour (6-bit l, p, q) and no detail. */
-    private fun flatHash(l: Int, p: Int, q: Int): String {
-        val header24 = l or (p shl 6) or (q shl 12)
-        val bytes = ByteArray(40)
-        bytes[0] = header24.toByte()
-        bytes[1] = (header24 shr 8).toByte()
-        bytes[2] = (header24 shr 16).toByte()
-        bytes[3] = 3 // three horizontal L cells, portrait
-        return Base64.getEncoder().withoutPadding().encodeToString(bytes)
-    }
-
     private fun meanChannels(image: ThumbImage): List<Double> = (0..2).map { c ->
         (0 until image.width * image.height).sumOf { (image.rgba[it * 4 + c].toInt() and 0xFF).toDouble() } /
             (image.width * image.height)
