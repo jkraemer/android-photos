@@ -594,9 +594,12 @@ class TimelineRepositoryTest {
         assertEquals(listOf("a", "b", "c", "raw"), reread.timeline.value!!.assets.map { it.id })
     }
 
-    @Test fun `a stored timeline with facts is kept`() = runBlocking {
+    @Test fun `a stored timeline with the facts key is kept, also where it is null`() = runBlocking {
+        // The buckets carry no fact columns, so every asset is stored with `"facts": null`.
         twoMonths()
         repository.refresh(emptySet())
+        val stored = JSONObject(File(storeDir, "month-2026-10-01.json").readText()).getJSONArray("assets").getJSONObject(0)
+        assertTrue(stored.has("facts") && stored.isNull("facts"))
 
         val reread = newRepository()
         reread.load()
