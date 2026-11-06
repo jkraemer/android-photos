@@ -22,6 +22,9 @@ private const val MAX_PICKS = 6
 /** Never more than this many picks come from one event, so a quiet month stays small. */
 private const val MAX_PICKS_PER_EVENT = 2
 
+/** Only events of at least this many photos earn picks: an event worth showing; single shots on ordinary days add nothing. */
+private const val MIN_EVENT_PHOTOS = 8
+
 /** A longer pause between two photos starts a new event. */
 private val EVENT_GAP: Duration = Duration.ofHours(3)
 
@@ -31,8 +34,9 @@ private const val UNKNOWN_LOOK_DISTANCE = 0.5f
 /**
  * Up to six varied photos to stand for [month], in capture order. Screenshots and documents are left
  * out unless the month has nothing else; videos never count. The month's photos split into events by
- * time gaps and changes of city; the largest events give one pick each, then a second while room is
- * left. Within an event a favourite comes first, otherwise the photo that looks least like the picks
+ * time gaps and changes of city; only events of [MIN_EVENT_PHOTOS] or more earn picks, the largest
+ * giving one pick each, then a second while room is left. A month without such an event shows one
+ * photo, from its largest event. Within an event a favourite comes first, otherwise the photo that looks least like the picks
  * made so far; the very first pick is the one nearest its event's middle in time.
  */
 fun pickMonth(month: Month, checks: Map<MediaId, PhotoCheck>, zone: ZoneId): List<MediaItem> {
@@ -40,7 +44,9 @@ fun pickMonth(month: Month, checks: Map<MediaId, PhotoCheck>, zone: ZoneId): Lis
     val candidates = images.filterNot { it.isLeftOut(checks[it.id]) }.ifEmpty { images }
         .sortedWith(byCaptureTime)
     val looks = candidates.associate { item -> item.id to item.facts?.thumbhash?.let(::decodeThumbhash) }
-    val events = eventsOf(candidates).sortedWith(largestFirst)
+    val allEvents = eventsOf(candidates).sortedWith(largestFirst)
+    val events = allEvents.filter { it.size >= MIN_EVENT_PHOTOS }
+    if (events.isEmpty()) return allEvents.take(1).map { nextPick(it, it, emptyList(), looks) }
 
     val picks = mutableListOf<MediaItem>()
     for (round in 1..MAX_PICKS_PER_EVENT) {

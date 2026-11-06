@@ -37,6 +37,7 @@ import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.PhotoCheck
+import net.jkraemer.photos.core.PhotoFacts
 import net.jkraemer.photos.core.Timeline
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
@@ -69,12 +70,30 @@ class MonthScreenTest {
 
     @Before fun images() = useFakeImages()
 
-    /** Photos at noon on [days] of [yearMonth], each its own event, so every one is picked (up to six). */
-    private fun photos(yearMonth: YearMonth, vararg days: Int): List<MediaItem> = days.map { day ->
-        item(idOf(yearMonth, day), at(yearMonth, day))
+    /**
+     * An event of nine photos a minute apart on each of [days] of [yearMonth], so each earns picks. The
+     * photo at noon, a favourite, is the day's [idOf] and the event's first pick; with six days it is
+     * the only pick of its event.
+     */
+    private fun photos(yearMonth: YearMonth, vararg days: Int): List<MediaItem> = days.flatMap { day ->
+        (-4..4).map { minute ->
+            val photo = item(if (minute == 0) idOf(yearMonth, day) else fillerId(yearMonth, day, minute), at(yearMonth, day).plusSeconds(minute * 60L))
+            if (minute == 0) photo.copy(facts = favourite) else photo
+        }
     }
 
+    private val favourite = PhotoFacts(ratio = null, city = null, country = null, isFavorite = true, thumbhash = null)
+
     private fun idOf(yearMonth: YearMonth, day: Int) = yearMonth.year * 10_000L + yearMonth.monthValue * 100L + day
+
+    /** The photo of [day]'s event [minute] minutes from noon. */
+    private fun fillerId(yearMonth: YearMonth, day: Int, minute: Int) = idOf(yearMonth, day) + (minute + 5) * 1_000_000_000L
+
+    /** Documents among [day]'s photos, enough of them (the middle one and the first) that fewer than eight are left. */
+    private fun documentsOn(yearMonth: YearMonth, day: Int): Map<MediaId, PhotoCheck> =
+        listOf(idOf(yearMonth, day), fillerId(yearMonth, day, -4)).associate {
+            MediaId.Local(it) to PhotoCheck(isScreenshot = false, isDocument = true)
+        }
 
     private fun at(yearMonth: YearMonth, day: Int): Instant = LocalDateTime.of(yearMonth.atDay(day), LocalTime.NOON).atZone(zone).toInstant()
 
@@ -240,11 +259,13 @@ class MonthScreenTest {
         show(photos(oct, 1, 5, 9), checks = { checks })
         awaitTag("tile-${idOf(oct, 5)}")
         compose.waitForIdle()
-        checks = mapOf(MediaId.Local(idOf(oct, 5)) to PhotoCheck(isScreenshot = false, isDocument = true))
+        checks = documentsOn(oct, 5)
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("tile-${idOf(oct, 5)}")).fetchSemanticsNodes().isEmpty() }
         compose.waitForIdle()
         assertEquals(2, shown.size)
-        assertEquals(listOf(idOf(oct, 1), idOf(oct, 9)).map { MediaId.Local(it) }, shown.last().second.map { it.id })
+        // The event of the 5th has too few photos left to earn picks; the 1st and the 9th keep theirs.
+        assertEquals(4, shown.last().second.size)
+        assertTrue(shown.last().second.none { (it.id as MediaId.Local).mediaStoreId % 100 == 5L })
     }
 
     @Test fun `a month whose picks change keeps the month in view`() {
@@ -255,12 +276,10 @@ class MonthScreenTest {
         awaitTag("tile-${idOf(YearMonth.of(2025, 6), 2)}")
         compose.waitForIdle()
         val before = bounds("month-2025-06")
-        // Six picks in two rows of thirds become five: a taller row of halves over one of thirds.
-        // The month below it, off screen, changes too.
-        checks = mapOf(
-            MediaId.Local(idOf(YearMonth.of(2025, 6), 6)) to PhotoCheck(isScreenshot = false, isDocument = true),
-            MediaId.Local(idOf(YearMonth.of(2025, 7), 6)) to PhotoCheck(isScreenshot = false, isDocument = true),
-        )
+        // Four of the six events lose their picks: six picks in two rows of thirds become four, in two
+        // taller rows of halves. The month below it, off screen, changes too.
+        val dropped = listOf(6, 10, 14, 18)
+        checks = dropped.flatMap { documentsOn(YearMonth.of(2025, 6), it).toList() + documentsOn(YearMonth.of(2025, 7), it).toList() }.toMap()
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag("tile-${idOf(YearMonth.of(2025, 6), 6)}")).fetchSemanticsNodes().isEmpty()
         }
@@ -331,7 +350,13 @@ class MonthScreenTest {
         useFakeImages(requests = requests)
         val sep = YearMonth.of(2026, 9)
         val oct = YearMonth.of(2026, 10)
-        val septemberSix = (1..6).map { remoteItem("sep-$it", at(sep, it * 4)) }
+        // Six events of nine photos, the favourite "sep-N" in each: one pick each, in thirds.
+        val septemberSix = (1..6).flatMap { n ->
+            (-4..4).map { minute ->
+                val photo = remoteItem(if (minute == 0) "sep-$n" else "sep-$n-$minute", at(sep, n * 4).plusSeconds(minute * 60L))
+                if (minute == 0) photo.copy(facts = favourite) else photo
+            }
+        }
         val octoberOne = remoteItem("oct-1", at(oct, 3))
         val connection = ImmichConnection("https://immich.areca.cx", "secret-key")
         val sources = MediaSources(ImmichClient(OkHttpClient()) { connection })

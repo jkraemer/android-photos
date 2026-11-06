@@ -20,6 +20,12 @@ class MonthPicksTest {
 
     private fun ids(vararg ids: Long) = ids.map { MediaId.Local(it) }
 
+    /** [count] photos a minute apart on [day] from [hour]:00, numbered from [firstId]: one event. */
+    private fun event(firstId: Long, day: Int, count: Int, hour: Int = 10) =
+        (0 until count).map { item(firstId + it, at(day, hour, it)) }
+
+    private fun mediaStoreIds(picks: List<MediaId>) = picks.map { (it as MediaId.Local).mediaStoreId }
+
     @Test fun `a month splits by local month of each photo's offset`() {
         // 2026-02-28T23:30Z is already March 1st, 01:30 at UTC+2.
         val items = listOf(
@@ -34,27 +40,23 @@ class MonthPicksTest {
     }
 
     @Test fun `screenshots and documents are left out while the month has other photos`() {
-        val items = listOf(
-            item(1, at(1, 12)).copy(mimeType = "image/png"),
-            item(2, at(5, 12)),
-            item(3, at(10, 12)),
-            item(4, at(15, 12)),
-            item(5, at(20, 12)),
-        )
+        // The photos at minutes 5 to 7 are the event's middle; with them left out, ten candidates remain.
+        val items = event(10, 5, 13).mapIndexed { minute, photo ->
+            if (minute == 5) photo.copy(mimeType = "image/png") else photo
+        }
         val checks = mapOf<MediaId, PhotoCheck>(
-            MediaId.Local(3) to PhotoCheck(isScreenshot = true, isDocument = null),
-            MediaId.Local(4) to PhotoCheck(isScreenshot = false, isDocument = true),
-            MediaId.Local(5) to PhotoCheck(isScreenshot = false, isDocument = false),
+            MediaId.Local(16) to PhotoCheck(isScreenshot = true, isDocument = null),
+            MediaId.Local(17) to PhotoCheck(isScreenshot = false, isDocument = true),
+            MediaId.Local(18) to PhotoCheck(isScreenshot = false, isDocument = false),
         )
-        assertEquals(ids(2, 5), pick(items, checks))
+        val picks = mediaStoreIds(pick(items, checks))
+        assertEquals(2, picks.size)
+        assertTrue(picks.none { it in 15L..17L })
     }
 
     @Test fun `a month of only screenshots shows them`() {
-        val items = listOf(
-            item(1, at(1, 12)).copy(mimeType = "image/png"),
-            item(2, at(10, 12)).copy(mimeType = "image/png"),
-        )
-        assertEquals(ids(1, 2), pick(items))
+        val items = event(1, 1, 8).map { it.copy(mimeType = "image/png") }
+        assertEquals(2, pick(items).size)
     }
 
     @Test fun `a month of only videos picks nothing`() {
@@ -62,95 +64,118 @@ class MonthPicksTest {
         assertEquals(emptyList<MediaId>(), pick(items))
     }
 
-    @Test fun `three events of one day each give one pick each`() {
-        val items = listOf(item(1, at(1, 12)), item(2, at(10, 12)), item(3, at(20, 12)))
-        assertEquals(ids(1, 2, 3), pick(items))
+    @Test fun `a quiet month shows one photo`() {
+        val items = (1..7).map { day -> item(day.toLong(), at(day, 12)) }
+        assertEquals(ids(1), pick(items))
+    }
+
+    @Test fun `a quiet month shows a photo of its largest event`() {
+        val items = (1..3).map { day -> item(day.toLong(), at(day, 12)) } + event(10, 20, 7)
+        val picks = mediaStoreIds(pick(items))
+        assertEquals(1, picks.size)
+        assertTrue(picks.single() in 10L..16L)
+    }
+
+    @Test fun `an event of eight photos earns two picks`() {
+        assertEquals(2, pick(event(1, 3, 8)).size)
+    }
+
+    @Test fun `small events add no picks`() {
+        val items = event(1, 10, 8) + event(20, 2, 3) + event(30, 4, 2) + event(40, 6, 1) + event(50, 25, 3)
+        val picks = mediaStoreIds(pick(items))
+        assertEquals(2, picks.size)
+        assertTrue(picks.all { it in 1L..8L })
     }
 
     @Test fun `two events give at most two picks each`() {
-        val items = (1..5).map { item(it.toLong(), at(3, 10, it)) } + (6..10).map { item(it.toLong(), at(20, 10, it)) }
-        val picks = pick(items)
+        val picks = pick(event(1, 3, 8) + event(11, 20, 8))
         assertEquals(4, picks.size)
-        assertEquals(2, picks.count { it in ids(1, 2, 3, 4, 5) })
-        assertEquals(2, picks.count { it in ids(6, 7, 8, 9, 10) })
+        assertEquals(2, mediaStoreIds(picks).count { it in 1L..8L })
+        assertEquals(2, mediaStoreIds(picks).count { it in 11L..18L })
+    }
+
+    @Test fun `the largest events get their second pick first`() {
+        // Four events: one pick each, then the largest and, of the equal ones, the earliest get a second.
+        val items = event(10, 1, 8) + event(20, 2, 9) + event(30, 3, 8) + event(40, 4, 8)
+        val picks = mediaStoreIds(pick(items))
+        assertEquals(6, picks.size)
+        assertEquals(2, picks.count { it in 20L..28L })
+        assertEquals(2, picks.count { it in 10L..17L })
+        assertEquals(1, picks.count { it in 30L..37L })
+        assertEquals(1, picks.count { it in 40L..47L })
     }
 
     @Test fun `a busy month stops at six`() {
-        // Eight events of two photos each.
-        val items = (1..8).flatMap { day -> listOf(item(day * 10L, at(day, 10)), item(day * 10L + 1, at(day, 11))) }
+        val items = (1..8).flatMap { day -> event(day * 100L, day, 8) }
         val picks = pick(items)
         assertEquals(6, picks.size)
-        assertEquals(6, picks.map { (it as MediaId.Local).mediaStoreId / 10 }.distinct().size)
+        assertEquals(6, mediaStoreIds(picks).map { it / 100 }.distinct().size)
     }
 
     @Test fun `a busy month picks from its largest events`() {
-        // Seven one-photo events and one of three on the 20th: that event is picked from, the latest single ones are not.
-        val singles = (1..7).map { day -> item(day.toLong(), at(day, 12)) }
-        val large = listOf(item(20, at(20, 10)), item(21, at(20, 11)), item(22, at(20, 12)))
-        val picks = pick(singles + large)
+        // Seven events of eight and one of nine on the 20th: that event is picked from, the latest of the others are not.
+        val others = (1..7).flatMap { day -> event(day * 100L, day, 8) }
+        val picks = mediaStoreIds(pick(others + event(2000, 20, 9)))
         assertEquals(6, picks.size)
-        assertEquals(1, picks.count { it in ids(20, 21, 22) })
-        assertEquals(ids(1, 2, 3, 4, 5), picks.filter { it !in ids(20, 21, 22) })
+        assertEquals(1, picks.count { it >= 2000 })
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), picks.filter { it < 2000 }.map { it / 100 })
     }
 
     @Test fun `a favourite wins its event`() {
-        // The three-photo event is the largest; without the favourite its middle photo would be picked.
-        val event = listOf(item(1, at(1, 10)), item(2, at(1, 11)), item(3, at(1, 12)).withFacts(isFavorite = true))
-        val singles = (2..6).map { day -> item(day * 10L, at(day * 4, 12)) }
-        val picks = pick(event + singles)
+        // The nine-photo event is the largest; without the favourite its middle photo would be picked.
+        val favouriteEvent = event(1, 1, 9).map { if (it.id == MediaId.Local(9)) it.withFacts(isFavorite = true) else it }
+        val others = (2..6).flatMap { day -> event(day * 100L, day * 4, 8) }
+        val picks = pick(favouriteEvent + others)
         assertEquals(6, picks.size)
-        assertEquals(listOf(MediaId.Local(3)), picks.filter { it in ids(1, 2, 3) })
+        assertEquals(listOf(MediaId.Local(9)), picks.filter { it in ids(1, 2, 3, 4, 5, 6, 7, 8, 9) })
     }
 
     @Test fun `the first event's first pick is nearest its middle`() {
-        val items = listOf(item(1, at(1, 10)), item(2, at(1, 12)), item(3, at(1, 13)), item(4, at(1, 14)))
-        // The middle is 12:00, so photo 2 is the first pick; with no looks known, the second is the earliest left.
-        assertEquals(ids(1, 2), pick(items))
+        val times = listOf(at(1, 10), at(1, 10, 30), at(1, 11), at(1, 11, 30), at(1, 12), at(1, 12, 30), at(1, 13), at(1, 14))
+        val items = times.mapIndexed { index, time -> item(index + 1L, time) }
+        // The middle is 12:00, so photo 5 is the first pick; with no looks known, the second is the earliest left.
+        assertEquals(ids(1, 5), pick(items))
     }
 
     @Test fun `the second pick of an event is the one that looks least like the first`() {
         val red = flatHash(l = 36, p = 20, q = 60)
         val nearRed = flatHash(l = 37, p = 20, q = 60)
         val blue = flatHash(l = 30, p = 60, q = 10)
-        val items = listOf(
-            item(1, at(1, 10)).withFacts(thumbhash = nearRed),
-            item(2, at(1, 11)).withFacts(thumbhash = red),
-            item(3, at(1, 12)).withFacts(thumbhash = blue),
-        )
-        assertEquals(ids(2, 3), pick(items))
-        // Swapped looks: the earlier photo now differs most.
-        val swapped = listOf(
-            item(1, at(1, 10)).withFacts(thumbhash = blue),
-            item(2, at(1, 11)).withFacts(thumbhash = red),
-            item(3, at(1, 12)).withFacts(thumbhash = nearRed),
-        )
-        assertEquals(ids(1, 2), pick(swapped))
+        // Eight photos a minute apart: photo 4 is nearest the middle (3.5 minutes) and so the first pick.
+        fun looks(blueId: Long) = event(1, 1, 8).map {
+            val id = (it.id as MediaId.Local).mediaStoreId
+            it.withFacts(thumbhash = when (id) { 4L -> red; blueId -> blue; else -> nearRed })
+        }
+        assertEquals(ids(4, 8), pick(looks(blueId = 8)))
+        // Another photo differing most: the pick follows it.
+        assertEquals(ids(1, 4), pick(looks(blueId = 1)))
     }
 
     @Test fun `picks are in capture order`() {
-        // The larger event (the 20th) is picked from first, yet the earlier single photo comes first.
-        val items = listOf(item(1, at(2, 12)), item(2, at(20, 10)), item(3, at(20, 11)), item(4, at(20, 12)))
-        assertEquals(ids(1, 2, 3), pick(items))
+        // The larger event (the 20th) is picked from first, yet the earlier event's picks come first.
+        val picks = mediaStoreIds(pick(event(1, 2, 8) + event(11, 20, 9)))
+        assertEquals(4, picks.size)
+        assertTrue(picks.take(2).all { it in 1L..8L })
+        assertTrue(picks.drop(2).all { it in 11L..19L })
     }
 
     @Test fun `a change of city starts an event`() {
-        // Four photos within an hour; the one without a city does not split, the move to Potsdam does.
-        val items = listOf(
-            item(1, at(1, 10, 0)).withFacts(city = "Berlin"),
-            item(2, at(1, 10, 10)),
-            item(3, at(1, 10, 20)).withFacts(city = "Berlin"),
-            item(4, at(1, 10, 30)).withFacts(city = "Potsdam"),
-        )
-        // One event would give two picks from 1..3 and none of 4; two events give 4 a pick of its own.
-        assertTrue(MediaId.Local(4) in pick(items))
-        assertEquals(3, pick(items).size)
+        // Two groups of eight within an hour; photos without a city do not split, the move to Potsdam does.
+        val berlin = event(1, 1, 8).map { if (it.id in ids(2, 5)) it else it.withFacts(city = "Berlin") }
+        val potsdam = event(11, 1, 8, hour = 11).map { it.withFacts(city = "Potsdam") }
+        val picks = pick(berlin + potsdam)
+        // One event would give two picks; two events give two picks each.
+        assertEquals(4, picks.size)
+        assertEquals(2, picks.count { it in ids(11, 12, 13, 14, 15, 16, 17, 18) })
     }
 
     @Test fun `a gap over three hours starts an event`() {
-        val items = listOf(item(1, at(1, 10)), item(2, at(1, 13)), item(3, at(1, 16, 1)))
-        // 1 and 2 are three hours apart (one event), 3 comes more than three hours later.
-        assertEquals(ids(1, 2, 3), pick(items))
-        val oneEvent = listOf(item(1, at(1, 10)), item(2, at(1, 13)), item(3, at(1, 16)))
-        assertEquals(2, pick(oneEvent).size)
+        val morning = event(1, 1, 8)
+        // The next photos follow exactly three hours after the last (10:07): the same event of 16 photos, two picks.
+        val sameEvent = event(11, 1, 8, hour = 13).map { it.copy(takenAt = it.takenAt.plusSeconds(7 * 60)) }
+        assertEquals(2, pick(morning + sameEvent).size)
+        // One second later, they are an event of their own.
+        val laterEvent = sameEvent.map { it.copy(takenAt = it.takenAt.plusSeconds(1)) }
+        assertEquals(4, pick(morning + laterEvent).size)
     }
 }
