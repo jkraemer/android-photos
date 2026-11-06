@@ -55,6 +55,7 @@ import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.LocationAsk
 import net.jkraemer.photos.core.MediaAccess
 import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.core.ZoomLevel
 import net.jkraemer.photos.immich.ImmichConnection
 import net.jkraemer.photos.immich.MediaStoreLocalFiles
 import net.jkraemer.photos.media.GeocoderPlaceNames
@@ -85,6 +86,8 @@ import net.jkraemer.photos.ui.detail.DetailActions
 import net.jkraemer.photos.ui.detail.DetailScreen
 import net.jkraemer.photos.ui.detail.InfoSource
 import net.jkraemer.photos.ui.grid.GridScreen
+import net.jkraemer.photos.ui.months.MonthScreen
+import net.jkraemer.photos.ui.months.rememberMonthViewCache
 import okio.Path.Companion.toOkioPath
 
 /** Composition root: wires the MediaStore repository and the permission gate. */
@@ -164,7 +167,13 @@ class MainActivity : ComponentActivity() {
                             factory = viewModelFactory {
                                 initializer {
                                     val application = this[APPLICATION_KEY] as PhotosApplication
-                                    AlbumsViewModel(application.albumRepository, application.timelineRepository, application.connectionStore, application.connection)
+                                    AlbumsViewModel(
+                                        application.albumRepository,
+                                        application.timelineRepository,
+                                        application.photoChecks,
+                                        application.connectionStore,
+                                        application.connection,
+                                    )
                                 }
                             },
                         )
@@ -282,7 +291,10 @@ class MainActivity : ComponentActivity() {
         return remember(locale, zone) { DateLabels(locale, zone) }
     }
 
-    /** The camera roll, merged with [connection]'s timeline, which is refreshed each time the app comes to the front. */
+    /**
+     * The camera roll, merged with [connection]'s timeline, which is refreshed each time the app comes to the front:
+     * in the grid, or past its farthest level in the month view.
+     */
     @Composable
     private fun LibraryScreen(viewModel: PhotosViewModel, connection: ImmichConnection?) {
         // Also right after a connection is saved; without one there is no server to ask.
@@ -290,6 +302,9 @@ class MainActivity : ComponentActivity() {
             if (connection != null) viewModel.refresh()
             onStopOrDispose {}
         }
+        val photoChecks = (application as PhotosApplication).photoChecks
+        // The stored checks name their server, so they are read once it is known.
+        LaunchedEffect(connection) { if (connection != null) photoChecks.load() }
         val timeline = viewModel.timeline.collectAsStateWithLifecycle().value ?: return
         val items = timeline.items
         val level by viewModel.zoomLevel.collectAsStateWithLifecycle()
@@ -298,18 +313,36 @@ class MainActivity : ComponentActivity() {
         val labels = rememberDateLabels(timeline.zone)
         val sources = LocalMediaSources.current
         val text = remember(sources) { phoneOrServerTextRecognizer(sources) }
+        // Kept across a change of level, so months seen before show at once.
+        val monthViewCache = rememberMonthViewCache()
         // The detail view overlays the grid, so the grid keeps its scroll
         // state underneath and only needs the last viewed item as its anchor.
         Box(Modifier.fillMaxSize()) {
-            GridScreen(
-                items,
-                level,
-                labels,
-                anchor,
-                onAnchorChange = viewModel::anchorGrid,
-                onLevelChange = viewModel::setZoomLevel,
-                onOpen = viewModel::open,
-            )
+            if (level == ZoomLevel.MONTHS) {
+                val checks by photoChecks.checks.collectAsStateWithLifecycle()
+                val monthsAt by viewModel.monthsAt.collectAsStateWithLifecycle()
+                MonthScreen(
+                    timeline,
+                    checks,
+                    labels,
+                    onShown = photoChecks::refine,
+                    onOpen = viewModel::openFromMonths,
+                    onPinchIn = viewModel::fromMonths,
+                    initialMonth = monthsAt,
+                    cache = monthViewCache,
+                )
+            } else {
+                GridScreen(
+                    items,
+                    level,
+                    labels,
+                    anchor,
+                    onAnchorChange = viewModel::anchorGrid,
+                    onLevelChange = viewModel::setZoomLevel,
+                    onOpen = viewModel::open,
+                    onShowMonths = viewModel::showMonths,
+                )
+            }
             openItemId?.let { id ->
                 DetailScreen(
                     items,

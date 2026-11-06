@@ -10,6 +10,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichAssetDetails
+import net.jkraemer.photos.core.PhotoFacts
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -53,6 +54,19 @@ internal fun assetToJson(asset: ImmichAsset) = JSONObject()
     .put("isImage", asset.isImage).put("durationMs", asset.durationMs)
     .put("utcOffsetSeconds", asset.utcOffset?.totalSeconds)
     .put("stackCount", asset.stackCount)
+    .put("facts", asset.facts?.let(::factsToJson) ?: JSONObject.NULL)
+
+private fun factsToJson(f: PhotoFacts) = JSONObject()
+    .put("ratio", f.ratio?.toDouble()).put("city", f.city).put("country", f.country)
+    .put("isFavorite", f.isFavorite).put("thumbhash", f.thumbhash)
+
+private fun factsFromJson(json: JSONObject) = PhotoFacts(
+    ratio = if (json.isNull("ratio")) null else json.getDouble("ratio").toFloat(),
+    city = if (json.isNull("city")) null else json.getString("city"),
+    country = if (json.isNull("country")) null else json.getString("country"),
+    isFavorite = json.getBoolean("isFavorite"),
+    thumbhash = if (json.isNull("thumbhash")) null else json.getString("thumbhash"),
+)
 
 internal fun assetFromJson(json: JSONObject) = ImmichAsset(
     id = json.getString("id"),
@@ -61,6 +75,7 @@ internal fun assetFromJson(json: JSONObject) = ImmichAsset(
     durationMs = json.getLong("durationMs"),
     utcOffset = if (json.isNull("utcOffsetSeconds")) null else ZoneOffset.ofTotalSeconds(json.getInt("utcOffsetSeconds")),
     stackCount = if (json.isNull("stackCount")) null else json.getInt("stackCount"),
+    facts = json.optJSONObject("facts")?.let(::factsFromJson),
 )
 
 internal fun detailsToJson(d: ImmichAssetDetails) = JSONObject()

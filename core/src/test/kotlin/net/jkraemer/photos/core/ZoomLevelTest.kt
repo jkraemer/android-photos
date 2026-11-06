@@ -8,13 +8,20 @@ class ZoomLevelTest {
 
     @Test fun `landscape keeps thumbnail size`() {
         assertEquals(6, ZoomLevel.LARGE.columnCount(892f, 412f))
-        assertEquals(32, ZoomLevel.SMALL.columnCount(892f, 412f))
+        assertEquals(11, ZoomLevel.MEDIUM.columnCount(892f, 412f))
     }
 
     @Test fun `closer and farther step and clamp`() {
         assertEquals(ZoomLevel.LARGE, ZoomLevel.MEDIUM.closer())
         assertEquals(ZoomLevel.LARGE, ZoomLevel.LARGE.closer())
-        assertEquals(ZoomLevel.SMALL, ZoomLevel.MEDIUM.farther())
-        assertEquals(ZoomLevel.SMALL, ZoomLevel.SMALL.farther())
+        assertEquals(ZoomLevel.MEDIUM, ZoomLevel.LARGE.farther())
+        assertEquals(ZoomLevel.MONTHS, ZoomLevel.MEDIUM.farther())
+        assertEquals(ZoomLevel.MONTHS, ZoomLevel.MONTHS.farther())
+        assertEquals(ZoomLevel.MEDIUM, ZoomLevel.MONTHS.closer())
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun `the month view has no grid columns`() {
+        ZoomLevel.MONTHS.columnCount(412f, 412f)
     }
 }

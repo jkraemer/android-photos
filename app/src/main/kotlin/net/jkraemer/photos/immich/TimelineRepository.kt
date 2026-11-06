@@ -245,7 +245,10 @@ class TimelineRepository(
     private fun stateFile() = File(storeDir, "state.json")
     private fun monthFile(month: String) = File(storeDir, "month-$month.json")
 
-    /** A state file whose months are not all stored counts as nothing stored. */
+    /**
+     * A state file whose months are not all stored counts as nothing stored, and so does a store from before
+     * assets carried photo facts: unchanged months answer 304, so it would never get them.
+     */
     private fun readTimeline(): StoredTimeline? {
         val state = readStored(stateFile(), TAG) { stateFromJson(JSONObject(it)) } ?: return null
         val months = state.counts.associate { (month, _) ->
@@ -260,10 +263,12 @@ private fun monthToJson(month: StoredMonth) = JSONObject()
     .put("etag", month.etag)
     .put("assets", JSONArray().apply { month.assets.forEach { put(assetToJson(it)) } })
 
-private fun monthFromJson(json: JSONObject) = StoredMonth(
-    etag = json.optStringOrNull("etag"),
-    assets = json.getJSONArray("assets").objects().map(::assetFromJson),
-)
+/** Null for a month stored before assets carried the `facts` key; an empty month is current. */
+private fun monthFromJson(json: JSONObject): StoredMonth? {
+    val assets = json.getJSONArray("assets").objects()
+    if (assets.firstOrNull()?.has("facts") == false) return null
+    return StoredMonth(etag = json.optStringOrNull("etag"), assets = assets.map(::assetFromJson))
+}
 
 /** Everything but the months, which live in a file each. */
 private fun stateToJson(state: StoredTimeline) = JSONObject()

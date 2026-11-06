@@ -3,8 +3,9 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 An iOS-style camera roll (`net.jkraemer.photos`): a vertical timeline grid of
-`DCIM/Camera/` with three pinch zoom levels, and a detail view with film strip,
-share and trash. Kotlin, Compose, minSdk 35.
+`DCIM/Camera/` at 3 and 5 columns, past them a month view of a few photos per
+month, and a detail view with film strip, share and trash. Kotlin, Compose,
+minSdk 35.
 
 ## Commands
 
@@ -31,8 +32,8 @@ produces an unsigned APK.
 
 ## Module seam
 
-- **`core`** (plain Kotlin/JVM) decides: `TimelineGrid` (entries and headers
-  per `ZoomLevel`), `DateLabels`, `newestFullyVisible`, `stripScrollFor`,
+- **`core`** (plain Kotlin/JVM) decides: `ZoomLevel` (two grid levels, then
+  `MONTHS`), `DateLabels`, `newestFullyVisible`, `stripScrollFor`,
   `centredItem`, `neighbourAfterRemoval`, `MediaAccess`, `LocationAsk`,
   `findLinks`/`cleanRecognisedText`/`scaledToLongEdge` (recognised text);
   `PhotoInfo.kt` holds the info panel's model and wording (`MediaMetadata`,
@@ -42,8 +43,10 @@ produces an unsigned APK.
   `albumItems`, `albumsInDisplayOrder`, `nextCover`);
   `LibraryTimeline.kt` merges the Library (`ServerTimeline`, `libraryItems`:
   twins once, DNGs and hidden stack members out; `monthsToReload`);
-  `GridRows`/`cellSpans` turn the grid's entries into the lazy grid's
-  lines (a cell each, or whole rows at 15 columns) and split a row's width;
+  `cellSpans` splits a grid row's width like the lazy grid does;
+  `MonthPicks.kt` picks a month's photos (`monthsOf`, `PhotoCheck`,
+  `pickMonth`), `Collage.kt` lays them out (`collageRows`,
+  `rowHeightFraction`), `Thumbhash.kt` and `Documents.kt` tell photos apart;
   `MediaId` is `Local` (MediaStore id) or `Remote` (Immich asset id);
   `Presence` says whether an item is on the phone, the server or both.
 - **`app`** touches the system: `MediaStoreRepository` (query + observer
@@ -51,19 +54,23 @@ produces an unsigned APK.
   `MediaActions` (share, trash request, map intent), `MediaStoreMetadataSource`
   (MediaStore + EXIF + video container), `GeocoderPlaceNames`,
   `MlKitTextRecognizer`,
-  `PermissionGate`, `GridScreen`, `DetailScreen`, `FilmStrip`, `InfoPanel`,
+  `PermissionGate`, `GridScreen`, `MonthScreen`, `DetailScreen`, `FilmStrip`,
+  `InfoPanel`,
   `ImmichClient` (server API), `ConnectionStore`, `ApiKeyInterceptor`,
   `AlbumRepository` (stored albums), `TimelineRepository` (stored server
-  timeline), `StoredJson` (their files), `LibraryRepository` (camera roll +
+  timeline), `PhotoChecks` (screenshot and document checks for the month
+  view), `StoredJson` (their files), `LibraryRepository` (camera roll +
   server timeline), `ExifCaptureOffsets`, `MediaStoreLocalFiles`, `MediaSources`
   (phone file or server, per item), `PhoneOrServerInfoSource`,
   `PhoneOrServerTextRecognizer`,
   `AlbumsViewModel`, `SectionSwitch`, `AlbumsScreen`, `AlbumScreen`,
   `ConnectionForm`; `PhotosApplication` owns the connection, the HTTP client,
-  the caches, the `TimelineRepository` and the `ExifCaptureOffsets`,
+  the caches, the `TimelineRepository`, the `PhotoChecks` and the
+  `ExifCaptureOffsets`,
   `VideoPage`. `MainActivity` is the composition
   root; the detail view overlays the grid, and a hidden section (Library or
   Albums) stays composed but unmeasured, so each grid keeps its scroll state.
+  The Library shows `MonthScreen` in place of `GridScreen` at `MONTHS`.
 
 ## Constraints that shape the code
 
@@ -71,21 +78,22 @@ produces an unsigned APK.
   2026.08+, lifecycle 2.11+ and Coil 3.6+ demand compileSdk 37 (Compose 1.12
   also AGP 9.1). Check a library's `aar-metadata.properties` before bumping.
 - **`GridScreen` lays out from the built model's level, not the requested
-  one.** Switching columns before the new entries exist scrolls the old grid
-  and loses the position the new model is about to restore.
-- **At 15 columns `GridScreen` draws each row as one canvas** (`ThumbnailRow`),
-  so the lazy grid's items are rows, not cells. A composed cell per
-  thumbnail (Box, `AsyncImage`, semantics) made every row scrolling in cost
-  15 small UI trees, and a fling could not keep up. Drawn cells have no
-  semantics nodes (TalkBack opens photos at 3 or 5 columns); taps, pinch
-  focus and anchors map positions through `GridRows` and `cellSpans`, which
-  split a row exactly like a lazy grid splits its columns. The rows depend on
-  the column count, so a width change lays the timeline out in new rows and
-  keeps the top row's items in view. The timeline itself is built outside
-  `BoxWithConstraints`, which a hidden section never measures, so it stays
-  current while hidden. A row enqueues its Coil requests on the main thread
-  when remembered, meant to let memory-cache hits draw in its first frame
-  (not verified on the device yet).
+  one.** Switching columns before the new model exists scrolls the old grid
+  and loses the position the new model is about to restore. The model is
+  built outside `BoxWithConstraints`, which a hidden section never measures,
+  so it stays current while hidden.
+- **The month view is a Library level, not a grid level.** `GridScreen` is
+  never given `MONTHS`: closing the fingers at 5 columns hands `onShowMonths`
+  the photo under them, and `LibraryScreen` shows `MonthScreen` at that
+  photo's month (`initialMonth`, read once). Spreading over a month returns
+  to 5 columns with its newest photo in the bottom row; a tap shows 3 columns
+  with the photo centred (`GridAnchor.revealAt`). Albums stop at 5 columns. Picks are never
+  stored: they are worked out again from the timeline and the stored checks.
+  `PhotoChecks` keeps `checks.json` in the timeline's store and reads it only
+  once the server is known; whoever clears the timeline clears the checks too
+  (`PhotoChecks.clear()`, which also forgets them in memory). A
+  `MonthViewCache` held above the level switch keeps the months and
+  collages worked out, so months seen before show at once after a pinch.
 - **`GridScreen` moves only on a changed `GridAnchor.revealRequest`.** The
   caller echoes reports back, and mid-fling an echo can be older than the
   latest report; its own reports carry the request unchanged, so even a stale
@@ -183,8 +191,8 @@ produces an unsigned APK.
 
 - Robolectric screens run at density 1: a 412dp screen is 412px wide, so
   gesture coordinates must stay inside that.
-- The grid builds its entries on `Dispatchers.Default`, which the Compose test
-  clock does not track; tests wait with `waitUntil`.
+- The month view works out its months and picks on `Dispatchers.Default`,
+  which the Compose test clock does not track; tests wait with `waitUntil`.
 - ExoPlayer always looks up the `media_metrics` service; `VideoPageTest`
   registers a no-op one so Robolectric does not print a stack trace.
 - Before adding a test, name the production change that would make it fail.
