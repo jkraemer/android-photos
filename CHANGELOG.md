@@ -4,6 +4,18 @@ User-visible changes, in the spirit of [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- Selecting photos: a long press on a photo in the Library or an album starts
+  a selection, and taps tick more. The selected photos are shared together in
+  one share sheet; photos only on the server are downloaded first, with their
+  progress shown.
+- Deleting photos that are backed up or only on the server, from the photo
+  view or a selection in the Library: they go to the Immich trash, and the
+  phone's copies to Android's trash, RAW DNGs along with their JPEG. This
+  needs an API key with the `asset.delete` permission. Stacks are deleted in
+  the Immich app.
+
 ## [0.3.0] - 2026-11-06
 
 ### Added

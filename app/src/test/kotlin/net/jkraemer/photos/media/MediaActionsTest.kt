@@ -2,6 +2,7 @@ package net.jkraemer.photos.media
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
@@ -12,10 +13,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import net.jkraemer.photos.CameraRollProvider
+import net.jkraemer.photos.OnePhotoMediaProvider
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
+import net.jkraemer.photos.core.PhoneFile
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichConnection
 import net.jkraemer.photos.remoteItem
@@ -35,6 +39,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
@@ -51,6 +56,16 @@ class MediaActionsTest {
             send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
         )
         assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+    }
+
+    @Test fun `a trash request names each file in its own collection`() {
+        Robolectric.setupContentProvider(OnePhotoMediaProvider::class.java, MediaStore.AUTHORITY)
+        CameraRollProvider.trashRequests.clear()
+        trashRequest(context.contentResolver, setOf(PhoneFile(1, MediaKind.IMAGE), PhoneFile(2, MediaKind.VIDEO)))
+        assertEquals(
+            listOf(listOf(Uri.parse("content://media/external/images/media/1"), Uri.parse("content://media/external/video/media/2"))),
+            CameraRollProvider.trashRequests.toList(),
+        )
     }
 
     @Test fun `map intent views the point as a geo link`() {
@@ -313,7 +328,7 @@ class MediaActionsTest {
         share(listOf(localImage, remoteItem("a", Instant.EPOCH), remoteItem("b", Instant.EPOCH))) { done, total ->
             progress += done to total
         }
-        assertEquals(listOf(1 to 2, 2 to 2), progress)
+        assertEquals(listOf(0 to 2, 1 to 2, 2 to 2), progress)
     }
 
     @Test fun `a failed download fails the whole share and leaves none of its files`() {

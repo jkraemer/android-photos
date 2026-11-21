@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
+import net.jkraemer.photos.core.PhoneFile
 import net.jkraemer.photos.core.geoUri
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.ImmichException
@@ -54,7 +55,7 @@ private const val FILE_PROVIDER_AUTHORITY = "net.jkraemer.photos.files"
  * several as one multiple send. A phone copy is shared as is; a server-only
  * item's original is downloaded in turn through [http] (which adds the API
  * key) to `cacheDir/shared`, named as on the server inside a directory of the asset id, and [onProgress] is told
- * after each download how many of the downloads are done. The directory is
+ * before the first download and after each how many of the downloads are done. The directory is
  * emptied once at the start, so all of this share's files stay until the next
  * share: share targets may read them after the sheet closes. Each file is
  * typed as the server's original, when the server says.
@@ -74,6 +75,7 @@ suspend fun shareFiles(
     }
     val total = items.count { localUriOf(it) == null }
     var done = 0
+    if (total > 0) onProgress(done, total)
     val uris = mutableListOf<Uri>()
     val mimeTypes = mutableListOf<String>()
     try {
@@ -147,12 +149,11 @@ fun startShare(scope: CoroutineScope, running: Job?, share: suspend () -> Unit):
     running?.takeIf { it.isActive } ?: scope.launch { share() }
 
 /**
- * Asks the system to move [item] to its trash (purged after about 30 days).
- * The camera app owns the files, so Android shows its own confirmation
- * dialog; that dialog is the app's delete confirmation.
+ * Asks the system to move [files] (at least one) to its trash, purged after about 30 days. The camera
+ * app owns the files, so Android shows its own confirmation dialog unless the app may manage media.
  */
-fun trashRequest(resolver: ContentResolver, item: MediaItem): PendingIntent =
-    MediaStore.createTrashRequest(resolver, listOf(localUriOf(item)!!), true)
+fun trashRequest(resolver: ContentResolver, files: Set<PhoneFile>): PendingIntent =
+    MediaStore.createTrashRequest(resolver, files.map(::localUriOf), true)
 
 /** Opens [point] in whichever maps app handles `geo:` links. */
 fun mapIntent(point: GeoPoint): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(geoUri(point)))

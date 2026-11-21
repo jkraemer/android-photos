@@ -18,13 +18,15 @@ import org.json.JSONObject
  * timeline [bucket] (by default `immich/bucket.json`) after [albumDelayMs], with the details of
  * `immich/search.json` on one page. Its library timeline is [LIBRARY_ASSET] alone, with no stacks;
  * a search by file names finds [namedHits] (search items as JSON), every other library search
- * nothing. Everything else is 404. Every answer carries a `Date`, as Immich's do.
+ * nothing. It takes every move to the trash (`DELETE /api/assets`) with 204 and adds its body to
+ * [trashBodies]. Everything else is 404. Every answer carries a `Date`, as Immich's do.
  */
 fun fakeImmichServer(
     albumsDelayMs: Long = 0,
     albumDelayMs: Long = 0,
     bucket: String? = null,
     namedHits: List<String> = emptyList(),
+    trashBodies: MutableList<String> = mutableListOf(),
 ): MockWebServer = MockWebServer().apply {
     fun fixture(name: String) = javaClass.getResource("/immich/$name")!!.readText()
     dispatcher = object : Dispatcher() {
@@ -35,6 +37,10 @@ fun fakeImmichServer(
             val library = "visibility=timeline" in path
             val filter = if (path == "/api/search/metadata") JSONObject(request.body.readUtf8()).getJSONObject("filter") else null
             return when {
+                path == "/api/assets" && request.method == "DELETE" -> {
+                    trashBodies += request.body.readUtf8()
+                    MockResponse().setResponseCode(204)
+                }
                 path == "/api/server/version" -> MockResponse().setBody("""{"major":3,"minor":3,"patch":5,"prerelease":null}""")
                 path == "/api/albums" -> MockResponse().setBody(fixture("albums.json"))
                     .setHeadersDelay(albumsDelayMs, TimeUnit.MILLISECONDS)

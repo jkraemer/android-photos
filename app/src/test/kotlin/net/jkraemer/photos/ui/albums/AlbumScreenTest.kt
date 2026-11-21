@@ -73,6 +73,8 @@ class AlbumScreenTest {
 
     private var backs = 0
     private var trashed = 0
+    private var selectionsEnded = 0
+    private var selectionsShared = 0
     private val actions = object : DetailActions {
         override fun share(item: MediaItem) {}
         override val trash: ((MediaItem) -> Unit)? = { trashed++ }
@@ -82,11 +84,22 @@ class AlbumScreenTest {
         override fun openLink(uri: String) {}
     }
 
-    /** Hosts the album the way the activity does, with its open item in state. */
-    private fun show(items: List<MediaItem>?, candidates: List<MediaId>, album: ImmichAlbum = this.album, shown: Boolean = true) =
-        show({ items }, candidates, album, shown)
+    /** Hosts the album the way the activity does, with its open item in state; [selected] is ticked. */
+    private fun show(
+        items: List<MediaItem>?,
+        candidates: List<MediaId>,
+        album: ImmichAlbum = this.album,
+        shown: Boolean = true,
+        selected: Set<MediaId>? = null,
+    ) = show({ items }, candidates, album, shown, selected)
 
-    private fun show(items: () -> List<MediaItem>?, candidates: List<MediaId>, album: ImmichAlbum = this.album, shown: Boolean = true) {
+    private fun show(
+        items: () -> List<MediaItem>?,
+        candidates: List<MediaId>,
+        album: ImmichAlbum = this.album,
+        shown: Boolean = true,
+        selected: Set<MediaId>? = null,
+    ) {
         compose.setContent {
             var openItemId by remember { mutableStateOf<MediaId?>(null) }
             CompositionLocalProvider(LocalMediaSources provides sources) {
@@ -107,6 +120,11 @@ class AlbumScreenTest {
                     locationGranted = true,
                     coverCandidates = candidates,
                     onBack = { backs++ },
+                    selected = selected,
+                    onLongPress = {},
+                    onEndSelection = { selectionsEnded++ },
+                    onShareSelection = { selectionsShared++ },
+                    shareProgress = null,
                     shown = shown,
                 )
             }
@@ -233,6 +251,27 @@ class AlbumScreenTest {
         compose.mainClock.advanceTimeBy(2_500)
         assertTrue(exists("cover-a"))
         assertFalse(exists("cover-b"))
+    }
+
+    @Test fun `an album's selection offers share but no delete`() {
+        useFakeImages()
+        show(listOf(a, b, c), candidates = emptyList(), selected = setOf(b.id))
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        compose.onNodeWithText("Share").performClick()
+        assertEquals(1, selectionsShared)
+        // The selection's close button takes the back button's place.
+        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+        compose.onNodeWithContentDescription("End selection").performClick()
+        assertEquals(1, selectionsEnded)
+    }
+
+    @Test fun `back while selecting ends the selection and stays in the album`() {
+        useFakeImages()
+        show(listOf(a, b, c), candidates = emptyList(), selected = setOf(b.id))
+        compose.activity.onBackPressedDispatcher.onBackPressed()
+        assertEquals(1, selectionsEnded)
+        assertEquals(0, backs)
     }
 
     @Test fun `tapping an item opens it without trash, and back returns to the album`() {

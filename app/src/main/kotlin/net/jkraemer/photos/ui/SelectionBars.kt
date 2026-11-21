@@ -2,10 +2,12 @@ package net.jkraemer.photos.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -29,6 +31,26 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** The top bar's height under the status bar, which a floating date stays below. */
+val SELECTION_TOP_BAR_HEIGHT = 48.dp
+
+/**
+ * Both bars over a grid while [count] photos are selected: the top bar at the top, the bottom bar
+ * where the section switch would be; the parameters are theirs.
+ */
+@Composable
+fun BoxScope.SelectionBars(
+    count: Int,
+    onEnd: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: (() -> Unit)?,
+    deleteBlockedByStack: Boolean,
+    shareProgress: Pair<Int, Int>?,
+) {
+    SelectionTopBar(count, onEnd, Modifier.align(Alignment.TopStart))
+    SelectionBottomBar(onShare, onDelete, deleteBlockedByStack, shareProgress, Modifier.align(Alignment.BottomStart))
+}
+
 /** The bar over the grid while photos are selected: the count, and a way out of the selection. */
 @Composable
 fun SelectionTopBar(count: Int, onEnd: () -> Unit, modifier: Modifier = Modifier) {
@@ -36,7 +58,8 @@ fun SelectionTopBar(count: Int, onEnd: () -> Unit, modifier: Modifier = Modifier
         modifier
             .fillMaxWidth()
             .background(Color.Black.copy(alpha = 0.5f))
-            .windowInsetsPadding(WindowInsets.statusBars),
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .height(SELECTION_TOP_BAR_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onEnd) {
