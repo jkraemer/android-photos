@@ -335,4 +335,17 @@ class AlbumsViewModelTest {
         viewModel.openAlbum("a2")
         assertNull(viewModel.albumSelection.selected.value)
     }
+
+    @Test fun `items gone from the album leave the selection`() {
+        server.shutdown()
+        server = fakeImmichServer(albumDelayMs = 500)
+        storeAlbum("a1", "asset-1")
+        viewModel.save(working)
+        awaitConnection(working)
+        viewModel.openAlbum("a1")
+        awaitAlbumItemIds()
+        viewModel.albumSelection.start(MediaId.Remote("asset-1"))
+        runBlocking { withTimeout(10_000) { viewModel.albumItems.first { it?.items?.size == 3 } } }
+        assertNull(viewModel.albumSelection.selected.value)
+    }
 }

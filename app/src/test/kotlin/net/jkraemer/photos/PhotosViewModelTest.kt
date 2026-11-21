@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import net.jkraemer.photos.core.MediaId
@@ -139,6 +140,6 @@ class PhotosViewModelTest {
         val viewModel = PhotosViewModel(FakeMediaRepository(items))
         viewModel.selection.start(MediaId.Local(1))
         viewModel.showMonths(MediaId.Local(1))
-        assertEquals(null, viewModel.selection.selected.value)
+        assertNull(viewModel.selection.selected.value)
     }
 }

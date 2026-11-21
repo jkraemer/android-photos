@@ -49,7 +49,7 @@ class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            timeline.collect { timeline -> if (timeline != null) selection.keepOnly(timeline.items.mapTo(HashSet()) { it.id }) }
+            timeline.collect { it?.let(selection::keepOnly) }
         }
     }
 

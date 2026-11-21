@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import net.jkraemer.photos.core.MediaId
+import net.jkraemer.photos.core.Timeline
 
 /** The items ticked in a grid. Held by a view model so it survives rotation. */
 class Selection {
@@ -31,4 +32,7 @@ class Selection {
         val current = _selected.value ?: return
         _selected.value = current.intersect(ids).ifEmpty { null }
     }
+
+    /** Unticks items that are not in [timeline]. */
+    fun keepOnly(timeline: Timeline) = keepOnly(timeline.items.mapTo(HashSet()) { it.id })
 }

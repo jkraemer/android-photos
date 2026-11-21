@@ -55,7 +55,7 @@ class AlbumsViewModel(
 
     init {
         viewModelScope.launch {
-            albumItems.collect { timeline -> if (timeline != null) albumSelection.keepOnly(timeline.items.mapTo(HashSet()) { it.id }) }
+            albumItems.collect { it?.let(albumSelection::keepOnly) }
         }
     }
 
