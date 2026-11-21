@@ -401,7 +401,7 @@ class MainActivityTest {
         }
     }
 
-    @Test fun `a photo backed up on the server cannot be deleted, a phone-only one can`() {
+    @Test fun `a backed-up photo and a phone-only one both offer Delete`() {
         useFakeImages()
         Robolectric.setupContentProvider(TwoPhotosMediaProvider::class.java, MediaStore.AUTHORITY)
         // PXL_1.jpg as the camera roll has it: same name, size and capture time.
@@ -414,7 +414,7 @@ class MainActivityTest {
 
             compose.onNodeWithTag("cell-1").performClick()
             compose.onNodeWithContentDescription("Share").assertIsDisplayed()
-            compose.onNodeWithContentDescription("Delete").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Delete").assertIsDisplayed()
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
             compose.onNodeWithTag("cell-2").performClick()

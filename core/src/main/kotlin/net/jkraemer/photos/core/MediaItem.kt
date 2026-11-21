@@ -67,9 +67,9 @@ data class MediaItem(
     val facts: PhotoFacts? = null,
 )
 
-/** A phone file may be trashed unless the server is known to hold a copy of it. */
+/** Every Library item but a stack leader; stacks are the Immich app's to delete. */
 val MediaItem.canTrash: Boolean
-    get() = id is MediaId.Local && presence != Presence.PHONE_AND_SERVER
+    get() = stackCount == null
 
 /** The capture moment on the photo's own clock, or on [fallback]'s when its offset is unknown. */
 fun MediaItem.capturedAt(fallback: ZoneId): ZonedDateTime = takenAt.atZone(utcOffset ?: fallback)

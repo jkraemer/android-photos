@@ -68,11 +68,11 @@ class MediaItemTest {
         assertEquals(5L, item(5, t).mediaStoreId)
     }
 
-    @Test fun `only phone items not known to be backed up can be trashed`() {
+    @Test fun `every item but a stack leader can be trashed`() {
         val t = Instant.parse("2026-10-22T12:00:00Z")
         assertTrue(item(1, t).canTrash)
-        assertTrue(item(1, t).copy(presence = Presence.PHONE_ONLY).canTrash)
-        assertFalse(item(1, t).copy(presence = Presence.PHONE_AND_SERVER).canTrash)
-        assertFalse(remoteItem("a", t, localTwin = 7).copy(presence = Presence.SERVER_ONLY).canTrash)
+        assertTrue(item(1, t).copy(presence = Presence.PHONE_AND_SERVER).canTrash)
+        assertTrue(remoteItem("a", t, localTwin = 7).copy(presence = Presence.SERVER_ONLY).canTrash)
+        assertFalse(item(1, t).copy(stackCount = 2).canTrash)
     }
 }
