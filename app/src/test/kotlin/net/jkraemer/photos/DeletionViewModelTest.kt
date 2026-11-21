@@ -1,5 +1,6 @@
 package net.jkraemer.photos
 
+import android.util.Log
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneOffset
@@ -27,10 +28,15 @@ import net.jkraemer.photos.media.Companions
 import net.jkraemer.photos.media.MediaRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
 class DeletionViewModelTest {
     private val t = Instant.parse("2026-11-20T12:00:00Z")
     private val twin = item(2, t).copy(twinAssetId = "a", presence = Presence.PHONE_AND_SERVER)
@@ -158,6 +164,38 @@ class DeletionViewModelTest {
         val unreachable = DeletionState.Failed("Couldn't reach the server. Nothing was deleted.")
         assertEquals(List(3) { unreachable }, listOf(atRefresh, atCompanions, atTrash).map { it.state.value })
         assertEquals(List(3) { emptyList<Set<PhoneFile>>() }, deleted)
+        assertEquals(
+            listOf(
+                "Refresh before deleting failed",
+                "Finding RAW companions failed",
+                "Trashing on the server failed",
+            ),
+            ShadowLog.getLogsForTag("DeletionViewModel").filter { it.type == Log.WARN && it.throwable is IllegalStateException }.map { it.msg },
+        )
+    }
+
+    @Test fun `a server that cannot be reached logs nothing of its own`() = runTest {
+        trashFailure = IOException("connection reset")
+        val viewModel = viewModel(RefreshedRepository(fresh = { timeline(twin) }))
+        viewModel.delete(setOf(MediaId.Local(2)))
+        viewModel.confirm()
+        assertEquals(emptyList<ShadowLog.LogItem>(), ShadowLog.getLogsForTag("DeletionViewModel"))
+    }
+
+    @Test fun `a failed refresh after the delete leaves the delete done`() = runTest {
+        val answers = mutableListOf(timeline(twin), null)
+        val viewModel = viewModel(RefreshedRepository(fresh = { answers.removeAt(0) }))
+        val deleted = deletedBy(viewModel)
+
+        viewModel.delete(setOf(MediaId.Local(2)))
+        viewModel.confirm()
+        assertEquals(listOf(setOf("a")), trashed)
+        assertEquals(listOf(setOf(PhoneFile(2, MediaKind.IMAGE))), deleted)
+        assertEquals(DeletionState.Idle, viewModel.state.value)
+        assertTrue(
+            ShadowLog.getLogsForTag("DeletionViewModel")
+                .any { it.type == Log.INFO && it.msg.startsWith("Refresh after deleting failed") },
+        )
     }
 
     @Test fun `a phone-only delete leaves the confirmation to Android`() = runTest {
@@ -275,6 +313,28 @@ class DeletionViewModelTest {
         assertEquals(unreachable, switchedWhileConfirming.state.value)
         assertEquals(emptyList<Set<String>>(), trashed)
         assertEquals(emptyList<Set<PhoneFile>>(), deletedWhileConfirming)
+    }
+
+    @Test fun `a server connected or switched while companions are looked up deletes nothing`() = runTest {
+        val unreachable = DeletionState.Failed("Couldn't reach the server. Nothing was deleted.")
+        connectedServer = null
+        val connectedMeanwhile = viewModel(
+            RefreshedRepository(fresh = { timeline(item(2, t)) }),
+            companions = { plan, _ -> connectedServer = "https://photos.example"; plan },
+        )
+        val deletedWhenConnected = deletedBy(connectedMeanwhile)
+        connectedMeanwhile.delete(setOf(MediaId.Local(2)))
+        assertEquals(unreachable, connectedMeanwhile.state.value)
+        assertEquals(emptyList<Set<PhoneFile>>(), deletedWhenConnected)
+
+        val switchedMeanwhile = viewModel(
+            RefreshedRepository(fresh = { timeline(item(2, t)) }),
+            companions = { plan, _ -> connectedServer = "https://other.example"; plan },
+        )
+        val deletedWhenSwitched = deletedBy(switchedMeanwhile)
+        switchedMeanwhile.delete(setOf(MediaId.Local(2)))
+        assertEquals(unreachable, switchedMeanwhile.state.value)
+        assertEquals(emptyList<Set<PhoneFile>>(), deletedWhenSwitched)
     }
 
     private fun timeline(vararg items: MediaItem) = Timeline(items.toList(), ZoneOffset.UTC)

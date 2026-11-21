@@ -1,7 +1,9 @@
 package net.jkraemer.photos
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +20,7 @@ import net.jkraemer.photos.immich.ImmichPermissionException
 import net.jkraemer.photos.media.Companions
 import net.jkraemer.photos.media.MediaRepository
 
+private const val TAG = "DeletionViewModel"
 private const val UNREACHABLE = "Couldn't reach the server. Nothing was deleted."
 private const val NO_PERMISSION = "The API key may not delete photos (it needs asset.delete). Nothing was deleted."
 private const val STACK_NOTE = "Stacks are deleted in the Immich app"
@@ -69,7 +72,7 @@ class DeletionViewModel(
         _state.value = DeletionState.Checking
         val askedOf = server()
         viewModelScope.launch {
-            val fresh = orNull { repository.freshTimeline() }
+            val fresh = orNull("Refresh before deleting") { repository.freshTimeline() }
             if (fresh == null || server() != askedOf) {
                 _state.value = DeletionState.Failed(UNREACHABLE)
                 return@launch
@@ -84,9 +87,9 @@ class DeletionViewModel(
                 _state.value = DeletionState.Failed(STACK_NOTE)
                 return@launch
             }
-            val withCompanions = orNull { companions.withRawCompanions(plan, items) }
+            val withCompanions = orNull("Finding RAW companions") { companions.withRawCompanions(plan, items) }
             when {
-                withCompanions == null -> _state.value = DeletionState.Failed(UNREACHABLE)
+                withCompanions == null || server() != askedOf -> _state.value = DeletionState.Failed(UNREACHABLE)
                 withCompanions.serverAssets.isEmpty() && androidConfirmsTrash() -> {
                     phoneDeletions.send(withCompanions.phoneFiles)
                     _state.value = DeletionState.Idle
@@ -112,7 +115,9 @@ class DeletionViewModel(
             phoneDeletions.send(plan.phoneFiles)
             _state.value = DeletionState.Idle
             // The trashed assets leave the grid with the next server timeline.
-            if (plan.serverAssets.isNotEmpty()) orNull { repository.freshTimeline() }
+            if (plan.serverAssets.isNotEmpty() && orNull("Refresh after deleting") { repository.freshTimeline() } == null) {
+                Log.i(TAG, "Refresh after deleting failed; the trashed assets show until the next refresh")
+            }
         }
     }
 
@@ -132,20 +137,26 @@ class DeletionViewModel(
             throw e
         } catch (_: ImmichPermissionException) {
             NO_PERMISSION
-        } catch (_: Exception) {
+        } catch (_: IOException) {
+            UNREACHABLE
+        } catch (e: Exception) {
+            Log.w(TAG, "Trashing on the server failed", e)
             UNREACHABLE
         }
     }
 
     /**
-     * [step]'s result, or null if it failed in any way: a failure other than the server's is a bug
-     * here, and it too must end the delete rather than the view model's scope.
+     * [block]'s result, or null if it failed in any way. A failure other than the server's is a bug
+     * here: it is logged as [step]'s, and it too must end the delete rather than the view model's scope.
      */
-    private suspend fun <T : Any> orNull(step: suspend () -> T?): T? = try {
-        step()
+    private suspend fun <T : Any> orNull(step: String, block: suspend () -> T?): T? = try {
+        block()
     } catch (e: CancellationException) {
         throw e
-    } catch (_: Exception) {
+    } catch (_: IOException) {
+        null
+    } catch (e: Exception) {
+        Log.w(TAG, "$step failed", e)
         null
     }
 }
