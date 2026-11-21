@@ -95,7 +95,7 @@ class DeletionViewModelTest {
         assertEquals(listOf(setOf("a")), trashed)
         assertEquals(listOf(setOf(PhoneFile(2, MediaKind.IMAGE))), deleted)
         assertEquals(DeletionState.Idle, viewModel.state.value)
-        assertEquals(2, repository.refreshes)
+        assertEquals(3, repository.refreshes)
     }
 
     @Test fun `a photo backed up since the last refresh is deleted on the server too`() = runTest {
@@ -108,6 +108,52 @@ class DeletionViewModelTest {
         viewModel.confirm()
         assertEquals(listOf(setOf("a")), trashed)
         assertEquals(listOf(setOf(PhoneFile(2, MediaKind.IMAGE))), deleted)
+    }
+
+    @Test fun `a photo backed up while the confirmation shows is confirmed again with its server copy`() = runTest {
+        var onServer = timeline(item(2, t).copy(presence = Presence.PHONE_ONLY))
+        val viewModel = viewModel(RefreshedRepository(fresh = { onServer }), androidConfirmsTrash = false)
+        val deleted = deletedBy(viewModel)
+
+        viewModel.delete(setOf(MediaId.Local(2)))
+        assertEquals(confirming(1, emptySet(), setOf(PhoneFile(2, MediaKind.IMAGE))), viewModel.state.value)
+        onServer = timeline(twin)
+        viewModel.confirm()
+        assertEquals(confirming(1, setOf("a"), setOf(PhoneFile(2, MediaKind.IMAGE))), viewModel.state.value)
+        assertEquals(emptyList<Set<String>>(), trashed)
+        assertEquals(emptyList<Set<PhoneFile>>(), deleted)
+
+        trashAnswer = CompletableDeferred()
+        viewModel.confirm()
+        assertEquals(DeletionState.Deleting, viewModel.state.value)
+        assertEquals(emptyList<Set<PhoneFile>>(), deleted)
+        trashAnswer?.complete(Unit)
+        assertEquals(listOf(setOf("a")), trashed)
+        assertEquals(listOf(setOf(PhoneFile(2, MediaKind.IMAGE))), deleted)
+        assertEquals(DeletionState.Idle, viewModel.state.value)
+    }
+
+    @Test fun `what the server says at the confirmation decides`() = runTest {
+        val atConfirm = listOf(timeline(), timeline(twin.copy(stackCount = 2)), null)
+        var confirming = false
+        val all = atConfirm.map { answer -> viewModel(RefreshedRepository(fresh = { if (confirming) answer else timeline(twin) })) }
+        val deleted = all.map { deletedBy(it) }
+        all.forEach { it.delete(setOf(MediaId.Local(2))) }
+        assertTrue(all.all { it.state.value is DeletionState.Confirming })
+
+        confirming = true
+        all.forEach { it.confirm() }
+
+        assertEquals(
+            listOf(
+                DeletionState.Idle,
+                DeletionState.Failed("Stacks are deleted in the Immich app"),
+                DeletionState.Failed("Couldn't reach the server. Nothing was deleted."),
+            ),
+            all.map { it.state.value },
+        )
+        assertEquals(emptyList<Set<String>>(), trashed)
+        assertEquals(List(3) { emptyList<Set<PhoneFile>>() }, deleted)
     }
 
     @Test fun `an unreachable server deletes nothing`() = runTest {
@@ -183,7 +229,7 @@ class DeletionViewModelTest {
     }
 
     @Test fun `a failed refresh after the delete leaves the delete done`() = runTest {
-        val answers = mutableListOf(timeline(twin), null)
+        val answers = mutableListOf(timeline(twin), timeline(twin), null)
         val viewModel = viewModel(RefreshedRepository(fresh = { answers.removeAt(0) }))
         val deleted = deletedBy(viewModel)
 
@@ -222,7 +268,7 @@ class DeletionViewModelTest {
         assertEquals(listOf(setOf(PhoneFile(3, MediaKind.IMAGE))), deleted)
         assertEquals(emptyList<Set<String>>(), trashed)
         assertEquals(DeletionState.Idle, viewModel.state.value)
-        assertEquals(1, repository.refreshes)
+        assertEquals(2, repository.refreshes)
     }
 
     @Test fun `a stack is refused`() = runTest {

@@ -41,9 +41,10 @@ sealed interface DeletionState {
 
 /**
  * Runs a delete: asks the server what it holds now, works out the plan from that answer, has it
- * confirmed, trashes the server assets, and only then hands the phone files to [deleted] for Android's
- * trash. The plan is worked out with the server [server] names (its URL, null without a connection);
- * if that changes before the server step, the plan may miss server copies and nothing is deleted.
+ * confirmed, asks again and works the plan out anew, trashes the server assets, and only then hands
+ * the phone files to [deleted] for Android's trash. The plan is worked out with the server [server]
+ * names (its URL, null without a connection); if that changes before the server step, the plan may
+ * miss server copies and nothing is deleted.
  * [androidConfirmsTrash] says Android shows its own dialog for a phone trash, which is then the only
  * confirmation a phone-only delete needs.
  */
@@ -66,48 +67,42 @@ class DeletionViewModel(
     /** The server the plan being confirmed was worked out with. */
     private var plannedWith: String? = null
 
+    /** The items the plan being confirmed was worked out for. */
+    private var plannedIds: Set<MediaId> = emptySet()
+
     /** Starts deleting [ids]; ignored while another delete runs or waits for an answer. */
     fun delete(ids: Set<MediaId>) {
         if (_state.value != DeletionState.Idle) return
         _state.value = DeletionState.Checking
         val askedOf = server()
         viewModelScope.launch {
-            val fresh = orNull("Refresh before deleting") { repository.freshTimeline() }
-            if (fresh == null || server() != askedOf) {
-                _state.value = DeletionState.Failed(UNREACHABLE)
-                return@launch
-            }
-            val items = fresh.items.filter { it.id in ids }
-            if (items.isEmpty()) {
+            val checked = check(ids, askedOf)
+            if (checked is DeletionState.Confirming && checked.plan.serverAssets.isEmpty() && androidConfirmsTrash()) {
+                phoneDeletions.send(checked.plan.phoneFiles)
                 _state.value = DeletionState.Idle
                 return@launch
             }
-            val plan = deletionPlan(items)
-            if (plan.hasStack) {
-                _state.value = DeletionState.Failed(STACK_NOTE)
-                return@launch
-            }
-            val withCompanions = orNull("Finding RAW companions") { companions.withRawCompanions(plan, items) }
-            when {
-                withCompanions == null || server() != askedOf -> _state.value = DeletionState.Failed(UNREACHABLE)
-                withCompanions.serverAssets.isEmpty() && androidConfirmsTrash() -> {
-                    phoneDeletions.send(withCompanions.phoneFiles)
-                    _state.value = DeletionState.Idle
-                }
-                else -> {
-                    plannedWith = askedOf
-                    _state.value = DeletionState.Confirming(withCompanions)
-                }
-            }
+            plannedWith = askedOf
+            plannedIds = ids
+            _state.value = checked
         }
     }
 
-    /** Deletes the plan being confirmed: on the server first, and on the phone only once the server has. */
+    /**
+     * Deletes the plan being confirmed: on the server first, and on the phone only once the server has.
+     * The server is asked again first, as it may have gained copies while the confirmation showed; a
+     * plan that changed is confirmed again.
+     */
     fun confirm() {
         val plan = (_state.value as? DeletionState.Confirming)?.plan ?: return
         _state.value = DeletionState.Deleting
         viewModelScope.launch {
-            val failure = if (server() != plannedWith) UNREACHABLE else trashOnServer(plan.serverAssets)
+            val checked = check(plannedIds, plannedWith)
+            if (checked != DeletionState.Confirming(plan)) {
+                _state.value = checked
+                return@launch
+            }
+            val failure = trashOnServer(plan.serverAssets)
             if (failure != null) {
                 _state.value = DeletionState.Failed(failure)
                 return@launch
@@ -125,6 +120,23 @@ class DeletionViewModel(
     fun dismiss() {
         val state = _state.value
         if (state is DeletionState.Confirming || state is DeletionState.Failed) _state.value = DeletionState.Idle
+    }
+
+    /**
+     * Asks the server what it holds now and works out the plan for [ids] from that answer: [DeletionState.Confirming]
+     * with the plan, [DeletionState.Idle] if none of them is left, else [DeletionState.Failed]. [askedOf] is
+     * the server the delete was asked for with; if it changes meanwhile, the plan may miss server copies.
+     */
+    private suspend fun check(ids: Set<MediaId>, askedOf: String?): DeletionState {
+        val fresh = orNull("Refresh before deleting") { repository.freshTimeline() }
+        if (fresh == null || server() != askedOf) return DeletionState.Failed(UNREACHABLE)
+        val items = fresh.items.filter { it.id in ids }
+        if (items.isEmpty()) return DeletionState.Idle
+        val plan = deletionPlan(items)
+        if (plan.hasStack) return DeletionState.Failed(STACK_NOTE)
+        val withCompanions = orNull("Finding RAW companions") { companions.withRawCompanions(plan, items) }
+        if (withCompanions == null || server() != askedOf) return DeletionState.Failed(UNREACHABLE)
+        return DeletionState.Confirming(withCompanions)
     }
 
     /** Null when the server took [assetIds] (or there were none), else why nothing was deleted. */
