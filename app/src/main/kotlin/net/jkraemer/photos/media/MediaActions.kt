@@ -53,7 +53,7 @@ private const val FILE_PROVIDER_AUTHORITY = "net.jkraemer.photos.files"
  * The share sheet for [items]' original files, one item as a single send and
  * several as one multiple send. A phone copy is shared as is; a server-only
  * item's original is downloaded in turn through [http] (which adds the API
- * key) to `cacheDir/shared`, named as on the server, and [onProgress] is told
+ * key) to `cacheDir/shared`, named as on the server inside a directory of the asset id, and [onProgress] is told
  * after each download how many of the downloads are done. The directory is
  * emptied once at the start, so all of this share's files stay until the next
  * share: share targets may read them after the sheet closes. Each file is
@@ -69,7 +69,7 @@ suspend fun shareFiles(
 ): Intent {
     val dir = File(context.cacheDir, "shared")
     withContext(Dispatchers.IO) {
-        dir.listFiles()?.forEach { it.delete() }
+        dir.listFiles()?.forEach { it.deleteRecursively() }
         dir.mkdirs()
     }
     val total = items.count { localUriOf(it) == null }
@@ -90,7 +90,7 @@ suspend fun shareFiles(
             }
         }
     } catch (e: IOException) {
-        withContext(Dispatchers.IO) { dir.listFiles()?.forEach { it.delete() } }
+        withContext(Dispatchers.IO) { dir.listFiles()?.forEach { it.deleteRecursively() } }
         throw e
     }
     return shareIntent(uris, commonMimeType(mimeTypes))
@@ -103,7 +103,7 @@ private fun commonMimeType(mimeTypes: List<String>): String = when {
     else -> "*/*"
 }
 
-/** Downloads the original of the server-only [item] into [dir]; returns the file and its type. */
+/** Downloads the original of the server-only [item] into a directory of [dir] named by its asset id; returns the file and its type. */
 private suspend fun download(item: MediaItem, client: ImmichClient, http: OkHttpClient, dir: File): Pair<File, String> {
     val assetId = (item.id as MediaId.Remote).assetId
     val details = try {
@@ -117,8 +117,10 @@ private suspend fun download(item: MediaItem, client: ImmichClient, http: OkHttp
     // A name from the server never reaches outside the directory, nor names the directory itself.
     val name = details?.originalFileName?.let { File(it).name }?.takeUnless { it.isBlank() || it.all { c -> c == '.' } }
         ?: "$assetId.${MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "bin"}"
-    val file = File(dir, name)
+    // Each original has a directory of its own, so equal names from the server don't overwrite each other.
+    val file = File(File(dir, assetId), name)
     withContext(Dispatchers.IO) {
+        file.parentFile!!.mkdirs()
         try {
             http.newCall(Request.Builder().url(client.originalUrl(assetId)).build()).execute().use { response ->
                 if (!response.isSuccessful) throw ImmichException("original of $assetId: HTTP ${response.code}")

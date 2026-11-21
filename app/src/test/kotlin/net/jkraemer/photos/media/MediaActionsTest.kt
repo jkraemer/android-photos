@@ -94,6 +94,8 @@ class MediaActionsTest {
                         MockResponse().setBody(Buffer().write(photoBytes)).setBodyDelay(500, TimeUnit.MILLISECONDS)
                     path.endsWith("/original") && path.contains("/cut/") ->
                         MockResponse().setBody(Buffer().write(photoBytes)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                    path.endsWith("/original") && path.contains("/other/") ->
+                        MockResponse().setBody(Buffer().write(photoBytes.reversedArray()))
                     path.endsWith("/original") -> MockResponse().setBody(Buffer().write(photoBytes))
                     withoutDetails.any { path == "/api/assets/$it" } -> MockResponse().setResponseCode(404)
                     unreadableDetails.any { path == "/api/assets/$it" } ->
@@ -121,12 +123,12 @@ class MediaActionsTest {
 
     private val localImage = MediaItem(MediaId.Local(7), Instant.EPOCH, MediaKind.IMAGE, "image/jpeg", 0)
 
-    private fun sharedFile(uri: Uri) = File(context.cacheDir, "shared/" + uri.lastPathSegment)
+    private fun sharedFile(uri: Uri) = File(context.cacheDir, uri.path!!.removePrefix("/"))
 
     @Test fun `remote share downloads the original`() {
         val send = share(remoteItem("abc", Instant.EPOCH))
         val uri = send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)!!
-        assertEquals(Uri.parse("content://net.jkraemer.photos.files/shared/IMG_4661.HEIC"), uri)
+        assertEquals(Uri.parse("content://net.jkraemer.photos.files/shared/abc/IMG_4661.HEIC"), uri)
         assertArrayEquals(photoBytes, sharedFile(uri).readBytes())
         assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
     }
@@ -153,7 +155,7 @@ class MediaActionsTest {
         withoutDetails += "abc"
         val send = share(remoteItem("abc", Instant.EPOCH))
         assertEquals(
-            Uri.parse("content://net.jkraemer.photos.files/shared/abc.jpg"),
+            Uri.parse("content://net.jkraemer.photos.files/shared/abc/abc.jpg"),
             send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
         )
     }
@@ -162,7 +164,7 @@ class MediaActionsTest {
         unreadableDetails += "abc"
         val send = share(remoteItem("abc", Instant.EPOCH))
         assertEquals(
-            Uri.parse("content://net.jkraemer.photos.files/shared/abc.jpg"),
+            Uri.parse("content://net.jkraemer.photos.files/shared/abc/abc.jpg"),
             send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
         )
     }
@@ -173,7 +175,7 @@ class MediaActionsTest {
             val send = share(remoteItem("abc", Instant.EPOCH))
             assertEquals(
                 name,
-                Uri.parse("content://net.jkraemer.photos.files/shared/abc.heic"),
+                Uri.parse("content://net.jkraemer.photos.files/shared/abc/abc.heic"),
                 send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
             )
         }
@@ -211,7 +213,7 @@ class MediaActionsTest {
             fail("expected an IOException")
         } catch (_: IOException) {
         }
-        assertEquals(emptyList<String>(), File(context.cacheDir, "shared").list().orEmpty().toList())
+        assertEquals(emptyList<File>(), File(context.cacheDir, "shared").walkTopDown().filter { it.isFile }.toList())
     }
 
     @Test fun `an item with a phone copy shares that copy without the server`() {
@@ -231,14 +233,23 @@ class MediaActionsTest {
         return share(listOf(localImage, remoteItem("a", Instant.EPOCH), remoteItem("b", Instant.EPOCH)))
     }
 
+    @Test fun `two server photos with the same name both arrive`() {
+        fileNames["abc"] = "IMG_1.HEIC"
+        fileNames["other"] = "IMG_1.HEIC"
+        val uris = streams(share(listOf(remoteItem("abc", Instant.EPOCH), remoteItem("other", Instant.EPOCH))))
+        assertEquals(listOf("IMG_1.HEIC", "IMG_1.HEIC"), uris.map { it.lastPathSegment })
+        assertArrayEquals(photoBytes, sharedFile(uris[0]).readBytes())
+        assertArrayEquals(photoBytes.reversedArray(), sharedFile(uris[1]).readBytes())
+    }
+
     @Test fun `several items share as one multiple share with every uri granted`() {
         val send = twoServerPhotosAndALocalOne()
         assertEquals(Intent.ACTION_SEND_MULTIPLE, send.action)
         assertEquals(
             listOf(
                 Uri.parse("content://media/external/images/media/7"),
-                Uri.parse("content://net.jkraemer.photos.files/shared/a.heic"),
-                Uri.parse("content://net.jkraemer.photos.files/shared/b.heic"),
+                Uri.parse("content://net.jkraemer.photos.files/shared/a/a.heic"),
+                Uri.parse("content://net.jkraemer.photos.files/shared/b/b.heic"),
             ),
             streams(send),
         )
@@ -300,6 +311,6 @@ class MediaActionsTest {
             fail("expected an IOException")
         } catch (_: IOException) {
         }
-        assertEquals(emptyList<String>(), File(context.cacheDir, "shared").list().orEmpty().toList())
+        assertEquals(emptyList<File>(), File(context.cacheDir, "shared").walkTopDown().filter { it.isFile }.toList())
     }
 }
