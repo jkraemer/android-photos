@@ -573,6 +573,28 @@ class MainActivityTest {
         }
     }
 
+    @Test fun `rotation keeps the delete confirmation`() {
+        showBackedUpLibrary().use { scenario ->
+            longPress("cell-1")
+            compose.onNodeWithText("Delete").performClick()
+            awaitText("Delete 1 photo?")
+            scenario.recreate()
+            awaitText("Delete 1 photo?")
+            compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+            // Confirming asks the server again, after the refresh the recreated Library started; nothing
+            // in Compose changes meanwhile, so the condition itself runs the main looper that refresh needs.
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                CameraRollProvider.trashRequests.isNotEmpty()
+            }
+            assertEquals(listOf("""{"ids":["twin-1"],"force":false}"""), trashBodies.toList())
+            assertEquals(
+                listOf(setOf(Uri.parse("content://media/external/images/media/1"))),
+                CameraRollProvider.trashRequests.map { it.toSet() },
+            )
+        }
+    }
+
     @Test fun `a connection made in the form refreshes the library`() {
         launch(connected = false).use {
             compose.onNodeWithTag("section-albums").performClick()

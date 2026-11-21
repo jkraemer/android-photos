@@ -41,6 +41,15 @@ class DeletionTest {
         assertEquals(emptySet<Any>(), plan.phoneFiles)
     }
 
+    @Test fun `a stack among other photos is flagged and leaves only theirs in the plan`() {
+        val stack = item(5, t).copy(stackCount = 3, twinAssetId = "s")
+        val twin = item(2, t).copy(twinAssetId = "a", presence = Presence.PHONE_AND_SERVER)
+        val plan = deletionPlan(listOf(stack, twin))
+        assertTrue(plan.hasStack)
+        assertEquals(setOf("a"), plan.serverAssets)
+        assertEquals(setOf(PhoneFile(2, MediaKind.IMAGE)), plan.phoneFiles)
+    }
+
     @Test fun `a selection without a stack is not flagged`() {
         assertFalse(deletionPlan(listOf(item(1, t))).hasStack)
     }
