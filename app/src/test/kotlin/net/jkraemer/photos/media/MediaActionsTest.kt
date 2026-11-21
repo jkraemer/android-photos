@@ -242,6 +242,18 @@ class MediaActionsTest {
         assertArrayEquals(photoBytes.reversedArray(), sharedFile(uris[1]).readBytes())
     }
 
+    @Test fun `an asset id that is not a plain name fails the share and writes nothing outside shared`() {
+        for (id in listOf("..", "../x", "a/b", ".", "")) {
+            try {
+                share(remoteItem(id, Instant.EPOCH))
+                fail("expected an IOException for '$id'")
+            } catch (_: IOException) {
+            }
+            assertEquals(id, emptyList<File>(), context.cacheDir.walkTopDown().filter { it.isFile }.toList())
+        }
+        assertEquals(0, server.requestCount)
+    }
+
     @Test fun `several items share as one multiple share with every uri granted`() {
         val send = twoServerPhotosAndALocalOne()
         assertEquals(Intent.ACTION_SEND_MULTIPLE, send.action)

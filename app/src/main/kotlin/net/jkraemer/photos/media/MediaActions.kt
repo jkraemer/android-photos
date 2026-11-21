@@ -106,6 +106,10 @@ private fun commonMimeType(mimeTypes: List<String>): String = when {
 /** Downloads the original of the server-only [item] into a directory of [dir] named by its asset id; returns the file and its type. */
 private suspend fun download(item: MediaItem, client: ImmichClient, http: OkHttpClient, dir: File): Pair<File, String> {
     val assetId = (item.id as MediaId.Remote).assetId
+    // The id names a directory and a file; one that is not a plain name could reach outside [dir].
+    if (assetId.isBlank() || assetId.all { it == '.' } || '/' in assetId || '\\' in assetId) {
+        throw ImmichException("asset id is not a plain name: $assetId")
+    }
     val details = try {
         client.assetDetails(assetId)
     } catch (_: IOException) {
