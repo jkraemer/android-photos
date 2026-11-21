@@ -316,4 +316,23 @@ class AlbumsViewModelTest {
         runBlocking { delay(1_500) }
         assertFalse(albumFile("a1").exists())
     }
+
+    @Test fun `closing the album ends selecting`() {
+        storeAlbum("a1", "asset-1")
+        viewModel.openAlbum("a1")
+        awaitAlbumItemIds()
+        viewModel.albumSelection.start(MediaId.Remote("asset-1"))
+        viewModel.closeAlbum()
+        assertNull(viewModel.albumSelection.selected.value)
+    }
+
+    @Test fun `opening another album ends selecting`() {
+        storeAlbum("a1", "asset-1")
+        storeAlbum("a2", "asset-2")
+        viewModel.openAlbum("a1")
+        awaitAlbumItemIds()
+        viewModel.albumSelection.start(MediaId.Remote("asset-1"))
+        viewModel.openAlbum("a2")
+        assertNull(viewModel.albumSelection.selected.value)
+    }
 }

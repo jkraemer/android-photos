@@ -44,6 +44,15 @@ class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
     val timeline: StateFlow<Timeline?> =
         repository.timeline().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** The ticked Library items; items that leave the timeline are unticked. */
+    val selection = Selection()
+
+    init {
+        viewModelScope.launch {
+            timeline.collect { timeline -> if (timeline != null) selection.keepOnly(timeline.items.mapTo(HashSet()) { it.id }) }
+        }
+    }
+
     private val _zoomLevel = MutableStateFlow(ZoomLevel.LARGE)
     val zoomLevel: StateFlow<ZoomLevel> = _zoomLevel.asStateFlow()
 
@@ -64,6 +73,7 @@ class PhotosViewModel(private val repository: MediaRepository) : ViewModel() {
 
     /** Shows the month view at the month of [itemId], the photo under the fingers that asked for it. */
     fun showMonths(itemId: MediaId) {
+        selection.end()
         val timeline = timeline.value
         _monthsAt.value = timeline?.items?.firstOrNull { it.id == itemId }?.let { YearMonth.from(it.capturedAt(timeline.zone)) }
         _zoomLevel.value = ZoomLevel.MONTHS
