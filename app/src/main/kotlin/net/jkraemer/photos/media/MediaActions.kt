@@ -26,12 +26,10 @@ import net.jkraemer.photos.immich.ImmichException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-/** The system share sheet for [item], with read access granted to the receiving app. */
-fun shareIntent(item: MediaItem): Intent = shareIntent(listOf(localUriOf(item)!!), item.mimeType)
-
 /**
- * A single send for one of [uris], else a multiple send. The clip data lets the
- * read grant reach every URI, which the stream extra alone does not.
+ * The system share sheet with read access granted to the receiving app: a single send for one of
+ * [uris], else a multiple send. The clip data lets the read grant reach every URI, which the
+ * stream extra alone does not.
  */
 private fun shareIntent(uris: List<Uri>, mimeType: String): Intent {
     val send = if (uris.size == 1) {
@@ -58,8 +56,8 @@ private const val FILE_PROVIDER_AUTHORITY = "net.jkraemer.photos.files"
  * before the first download and after each how many of the downloads are done. The directory is
  * emptied once at the start, so all of this share's files stay until the next
  * share: share targets may read them after the sheet closes. Each file is
- * typed as the server's original, when the server says.
- * Throws [IOException] when a download fails, leaving none of this share's files.
+ * typed as the server's original, when the server says. No [items] is no share: null, and the last
+ * share's files stay. Throws [IOException] when a download fails, leaving none of this share's files.
  */
 suspend fun shareFiles(
     items: List<MediaItem>,
@@ -67,7 +65,9 @@ suspend fun shareFiles(
     http: OkHttpClient,
     context: Context,
     onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-): Intent {
+): Intent? {
+    // A selection whose items all left the timeline, before it was pruned, can still ask.
+    if (items.isEmpty()) return null
     val dir = File(context.cacheDir, "shared")
     withContext(Dispatchers.IO) {
         dir.listFiles()?.forEach { it.deleteRecursively() }

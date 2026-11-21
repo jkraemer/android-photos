@@ -34,6 +34,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -45,8 +46,8 @@ import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class MediaActionsTest {
-    @Test fun `share intent carries the item uri and mime type`() {
-        val chooser = shareIntent(MediaItem(MediaId.Local(7), Instant.EPOCH, MediaKind.IMAGE, "image/jpeg", 0))
+    @Test fun `a phone item's share carries its uri and mime type, readable by the receiver`() {
+        val chooser = runBlocking { shareFiles(listOf(localImage), client, http, context) }!!
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         val send = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
         assertEquals(Intent.ACTION_SEND, send.action)
@@ -133,7 +134,7 @@ class MediaActionsTest {
     private fun share(item: MediaItem) = share(listOf(item))
 
     private fun share(items: List<MediaItem>, onProgress: (Int, Int) -> Unit = { _, _ -> }) =
-        runBlocking { shareFiles(items, client, http, context, onProgress) }
+        runBlocking { shareFiles(items, client, http, context, onProgress) }!!
             .getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
 
     private val localImage = MediaItem(MediaId.Local(7), Instant.EPOCH, MediaKind.IMAGE, "image/jpeg", 0)
@@ -329,6 +330,12 @@ class MediaActionsTest {
             progress += done to total
         }
         assertEquals(listOf(0 to 2, 1 to 2, 2 to 2), progress)
+    }
+
+    @Test fun `a share of nothing is no share and leaves the last share's files`() {
+        val last = sharedFile(share(remoteItem("abc", Instant.EPOCH)).getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)!!)
+        assertNull(runBlocking { shareFiles(emptyList(), client, http, context) })
+        assertTrue(last.exists())
     }
 
     @Test fun `a failed download fails the whole share and leaves none of its files`() {

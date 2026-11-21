@@ -495,7 +495,8 @@ class MainActivity : ComponentActivity() {
         val app = application as PhotosApplication
         shareJob = startShare(lifecycleScope, shareJob) {
             try {
-                startActivity(shareFiles(items, app.immichClient, app.http, this@MainActivity) { done, total -> shareProgress = done to total })
+                shareFiles(items, app.immichClient, app.http, this@MainActivity) { done, total -> shareProgress = done to total }
+                    ?.let(::startActivity)
             } catch (_: IOException) {
                 val failure = if (items.size == 1) "Couldn't download the photo" else "Couldn't download the photos"
                 Toast.makeText(this@MainActivity, failure, Toast.LENGTH_SHORT).show()

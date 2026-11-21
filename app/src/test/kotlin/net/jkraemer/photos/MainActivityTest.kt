@@ -19,7 +19,6 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.geometry.Offset
-import androidx.core.view.children
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -40,6 +39,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -466,9 +466,15 @@ class MainActivityTest {
 
     private fun isTicked(id: String) = compose.onAllNodes(hasTestTag("selected-$id"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
-    @Test fun `a backed-up photo can be deleted from the detail view`() {
-        showBackedUpLibrary().use {
+    @Test fun `a backed-up photo can be deleted from the detail view, and a phone-only one offers Delete too`() {
+        showBackedUpLibrary().use { scenario ->
+            compose.onNodeWithTag("cell-2").performClick()
+            compose.onNodeWithContentDescription("Share").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Delete").assertIsDisplayed()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
             compose.onNodeWithTag("cell-1").performClick()
+            compose.onNodeWithContentDescription("Share").assertIsDisplayed()
             compose.onNodeWithContentDescription("Delete").performClick()
             awaitText("Delete 1 photo?")
             compose.onNodeWithText("They go to the Immich trash, and the phone copies to Android's trash.").assertIsDisplayed()
@@ -527,18 +533,31 @@ class MainActivityTest {
         }
     }
 
+    /** Waits for a toast; it may be all that changes, so the condition itself runs the main looper, where a share ends. */
+    private fun awaitToast(): String {
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            ShadowToast.getTextOfLatestToast() != null
+        }
+        return ShadowToast.getTextOfLatestToast()
+    }
+
+    @Test fun `a failed share of one says the photo could not be downloaded`() {
+        showBackedUpLibrary().use {
+            // The server's photo has no original to download.
+            longPress("cell-$LIBRARY_ASSET")
+            compose.onNodeWithText("Share").performClick()
+            assertEquals("Couldn't download the photo", awaitToast())
+        }
+    }
+
     @Test fun `a failed share of several says the photos could not be downloaded`() {
         showBackedUpLibrary().use {
             // The server's photo has no original to download.
             longPress("cell-1")
             compose.onNodeWithTag("cell-$LIBRARY_ASSET").performClick()
             compose.onNodeWithText("Share").performClick()
-            // The toast may be all that changes, so the condition itself runs the main looper, where the share ends.
-            compose.waitUntil(10_000) {
-                shadowOf(Looper.getMainLooper()).idle()
-                ShadowToast.getTextOfLatestToast() != null
-            }
-            assertEquals("Couldn't download the photos", ShadowToast.getTextOfLatestToast())
+            assertEquals("Couldn't download the photos", awaitToast())
             // A share leaves the selection, for sharing the same photos again.
             compose.onNodeWithText("2 selected").assertIsDisplayed()
         }
