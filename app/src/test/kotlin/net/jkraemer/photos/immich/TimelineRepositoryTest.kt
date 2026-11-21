@@ -5,6 +5,7 @@ import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -20,6 +21,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -28,6 +30,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 class TimelineRepositoryTest {
@@ -435,6 +438,80 @@ class TimelineRepositoryTest {
         releaseMonth.countDown()
         withTimeout(10_000) { first.join() }
         assertEquals(listOf("a", "b", "c", "raw"), assetIds())
+    }
+
+    @Test fun `refreshed waits for a running refresh and then asks again`() = runBlocking {
+        twoMonths()
+        holdMonths = true
+        val first = launch(Dispatchers.IO) { repository.refresh(emptySet()) }
+        assertTrue(withContext(Dispatchers.IO) { monthEntered.await(10, TimeUnit.SECONDS) })
+
+        val refreshed = async(Dispatchers.IO) { repository.refreshed(emptySet()) }
+        delay(300)
+        assertTrue("refreshed returned while another refresh still ran", refreshed.isActive)
+        assertEquals(1, requests.count { it == "overview" })
+
+        releaseMonth.countDown()
+        assertTrue(withTimeout(10_000) { refreshed.await() })
+        withTimeout(10_000) { first.join() }
+        assertEquals(2, requests.count { it == "overview" })
+    }
+
+    @Test fun `refreshed is false when the server cannot be reached`() = runBlocking {
+        twoMonths()
+        repository.refresh(emptySet())
+        val files = storedFiles()
+        val before = repository.timeline.value
+        server.shutdown()
+
+        assertFalse(repository.refreshed(emptySet()))
+
+        assertEquals(files.keys, storedFiles().keys)
+        files.forEach { (name, bytes) -> assertArrayEquals(name, bytes, storedFiles().getValue(name)) }
+        assertEquals(before, repository.timeline.value)
+        assertTrue(ShadowLog.getLogsForTag("TimelineRepository").any { it.msg.startsWith("Refresh failed, keeping stored data") })
+    }
+
+    @Test fun `refreshed without a server is true and asks nothing`() = runBlocking {
+        twoMonths()
+        connection = null
+
+        assertTrue(repository.refreshed(setOf("IMG_1.jpg")))
+
+        assertEquals(emptyList<String>(), requests)
+        assertNull(repository.timeline.value)
+    }
+
+    @Test fun `refreshed is false when clear cancels it or runs`() = runBlocking {
+        twoMonths()
+        holdMonths = true
+        val refreshed = async(Dispatchers.IO) { repository.refreshed(emptySet()) }
+        assertTrue(withContext(Dispatchers.IO) { monthEntered.await(10, TimeUnit.SECONDS) })
+        val clearing = launch(Dispatchers.IO) { repository.clear() }
+        delay(300)
+
+        // Asked while clear runs, it does not wait for the store to be gone.
+        assertFalse(withTimeout(5_000) { repository.refreshed(emptySet()) })
+
+        releaseMonth.countDown()
+        assertFalse(withTimeout(10_000) { refreshed.await() })
+        withTimeout(10_000) { clearing.join() }
+        assertEquals(1, requests.count { it == "overview" })
+        assertEquals(emptyMap<String, ByteArray>(), storedFiles())
+        assertNull(repository.timeline.value)
+    }
+
+    @Test fun `refreshed is false when the server is switched meanwhile`() = runBlocking {
+        twoMonths()
+        holdMonths = true
+        val refreshed = async(Dispatchers.IO) { repository.refreshed(emptySet()) }
+        assertTrue(withContext(Dispatchers.IO) { monthEntered.await(10, TimeUnit.SECONDS) })
+        switchToOtherServer()
+        releaseMonth.countDown()
+
+        assertFalse(withTimeout(10_000) { refreshed.await() })
+        assertNull(repository.timeline.value)
+        assertEquals(emptyMap<String, ByteArray>(), storedFiles())
     }
 
     @Test fun `new phone names are looked up once`() = runBlocking {

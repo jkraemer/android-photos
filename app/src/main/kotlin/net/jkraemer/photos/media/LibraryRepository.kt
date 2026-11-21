@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import net.jkraemer.photos.core.LocalFile
 import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
@@ -47,16 +49,31 @@ class LibraryRepository(
         combine(cameraRoll.timeline(), server.timeline, phoneFiles().onStart { emit(null) }, zone) { roll, timeline, files, zone ->
             Inputs(roll.items, timeline, files, zone)
         }
-            .mapLatest { (roll, timeline, files, zone) ->
-                Timeline(if (timeline == null || files == null) roll.inTimelineOrder(zone) else merged(roll, timeline, files, zone), zone)
-            }
+            .mapLatest { (roll, timeline, files, zone) -> library(roll, timeline, files, zone) }
             .flowOn(Dispatchers.Default)
 
     /** Reads the stored server timeline, then asks the server what changed. */
     override suspend fun refresh() {
         server.load()
-        server.refresh(local.all().map { it.displayName }.toSet())
+        server.refresh(phoneNames())
     }
+
+    /** Asks the server what changed, then merges its answer with the camera roll and the phone's files as they are now. */
+    override suspend fun freshTimeline(): Timeline? {
+        server.load()
+        if (!server.refreshed(phoneNames())) return null
+        val roll = cameraRoll.timeline().first().items
+        val timeline = server.timeline.value
+        val files = local.all()
+        val zone = zone.first()
+        return withContext(Dispatchers.Default) { library(roll, timeline, files, zone) }
+    }
+
+    private suspend fun phoneNames() = local.all().map { it.displayName }.toSet()
+
+    /** The camera roll alone until the server's [timeline] and the phone's [files] are both in hand, else merged with them. */
+    private suspend fun library(roll: List<MediaItem>, timeline: ServerTimeline?, files: List<LocalFile>?, zone: ZoneId) =
+        Timeline(if (timeline == null || files == null) roll.inTimelineOrder(zone) else merged(roll, timeline, files, zone), zone)
 
     /**
      * Every image and video on the phone, read again after each MediaStore change; null while there is
