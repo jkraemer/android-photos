@@ -1,5 +1,6 @@
 package net.jkraemer.photos.media
 
+import net.jkraemer.photos.core.DNG_MIME_TYPE
 import net.jkraemer.photos.core.DeletionPlan
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.MediaKind
@@ -10,8 +11,6 @@ import net.jkraemer.photos.core.rawCompanionName
 import net.jkraemer.photos.core.serverAssetId
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.LocalFiles
-
-private const val DNG_MIME_TYPE = "image/dng"
 
 /** Adds what else a delete takes along with the items it was worked out from. */
 fun interface Companions {

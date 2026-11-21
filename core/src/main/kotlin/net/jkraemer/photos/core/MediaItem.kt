@@ -7,6 +7,9 @@ import java.time.ZonedDateTime
 
 enum class MediaKind { IMAGE, VIDEO }
 
+/** The MIME type of a camera RAW's DNG, which the Library shows only through its cover JPEG. */
+const val DNG_MIME_TYPE = "image/dng"
+
 /** Identifies an item across sources: a MediaStore row on the phone, or an asset on the server. */
 sealed interface MediaId : Comparable<MediaId> {
     /** Stable text form: lazy-list keys, test tags, saved state. */

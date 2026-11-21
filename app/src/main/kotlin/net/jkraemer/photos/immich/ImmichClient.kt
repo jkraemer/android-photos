@@ -8,6 +8,7 @@ import java.time.ZoneOffset
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.jkraemer.photos.core.DNG_MIME_TYPE
 import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichAssetDetails
@@ -144,7 +145,7 @@ class ImmichClient(private val http: Call.Factory, private val connection: () ->
                 .put("originalFileName", JSONObject().put("endsWith", ".dng"))
                 .put("visibility", JSONObject().put("eq", "timeline")),
             ::parseDetails,
-        ).filter { it.mimeType == "image/dng" }.map { it.id }.toSet()
+        ).filter { it.mimeType == DNG_MIME_TYPE }.map { it.id }.toSet()
 
     /** The visible text boxes Immich's OCR found in the photo, as normalised corners. */
     suspend fun textBoxes(assetId: String): List<TextBox> = getJson("/api/assets/$assetId/ocr") { body ->

@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import net.jkraemer.photos.core.DNG_MIME_TYPE
 import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichSearchHit
 import net.jkraemer.photos.core.MonthCount
@@ -29,7 +30,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "TimelineRepository"
-private const val DNG_MIME_TYPE = "image/dng"
 
 /** Month keys name stored files, so only a plain date may become one. */
 private val MONTH_KEY = Regex("""\d{4}-\d{2}-\d{2}""")
