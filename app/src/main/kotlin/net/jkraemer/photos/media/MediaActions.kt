@@ -1,6 +1,7 @@
 package net.jkraemer.photos.media
 
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -25,30 +26,85 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /** The system share sheet for [item], with read access granted to the receiving app. */
-fun shareIntent(item: MediaItem): Intent = shareIntent(localUriOf(item), item.mimeType)
+fun shareIntent(item: MediaItem): Intent = shareIntent(listOf(localUriOf(item)!!), item.mimeType)
 
-private fun shareIntent(uri: Uri?, mimeType: String): Intent = Intent.createChooser(
-    Intent(Intent.ACTION_SEND)
-        .setType(mimeType)
-        .putExtra(Intent.EXTRA_STREAM, uri)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-    null,
-)
+/**
+ * A single send for one of [uris], else a multiple send. The clip data lets the
+ * read grant reach every URI, which the stream extra alone does not.
+ */
+private fun shareIntent(uris: List<Uri>, mimeType: String): Intent {
+    val send = if (uris.size == 1) {
+        Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.single())
+    } else {
+        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            clipData = ClipData.newRawUri(null, uris.first()).also { clip ->
+                uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+            }
+        }
+    }
+    return Intent.createChooser(send.setType(mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
+}
 
 /** Serves the downloaded originals in `cacheDir/shared`; declared in the manifest. */
 private const val FILE_PROVIDER_AUTHORITY = "net.jkraemer.photos.files"
 
 /**
- * The share sheet for [item]'s original file. The phone's copy is shared as
- * is; a server-only item's original is downloaded through [http] (which adds
- * the API key) to `cacheDir/shared`, named as on the server. Only the latest
- * download is kept: share targets may read the file after the sheet closes,
- * so it is deleted on the next share rather than right away. It is typed as
- * the server's original, when the server says.
- * Throws [IOException] when the download fails.
+ * The share sheet for [items]' original files, one item as a single send and
+ * several as one multiple send. A phone copy is shared as is; a server-only
+ * item's original is downloaded in turn through [http] (which adds the API
+ * key) to `cacheDir/shared`, named as on the server, and [onProgress] is told
+ * after each download how many of the downloads are done. The directory is
+ * emptied once at the start, so all of this share's files stay until the next
+ * share: share targets may read them after the sheet closes. Each file is
+ * typed as the server's original, when the server says.
+ * Throws [IOException] when a download fails, leaving none of this share's files.
  */
-suspend fun shareFile(item: MediaItem, client: ImmichClient, http: OkHttpClient, context: Context): Intent {
-    if (localUriOf(item) != null) return shareIntent(item)
+suspend fun shareFiles(
+    items: List<MediaItem>,
+    client: ImmichClient,
+    http: OkHttpClient,
+    context: Context,
+    onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+): Intent {
+    val dir = File(context.cacheDir, "shared")
+    withContext(Dispatchers.IO) {
+        dir.listFiles()?.forEach { it.delete() }
+        dir.mkdirs()
+    }
+    val total = items.count { localUriOf(it) == null }
+    var done = 0
+    val uris = mutableListOf<Uri>()
+    val mimeTypes = mutableListOf<String>()
+    try {
+        for (item in items) {
+            val local = localUriOf(item)
+            if (local != null) {
+                uris += local
+                mimeTypes += item.mimeType
+            } else {
+                val (file, mimeType) = download(item, client, http, dir)
+                uris += FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, file)
+                mimeTypes += mimeType
+                onProgress(++done, total)
+            }
+        }
+    } catch (e: IOException) {
+        withContext(Dispatchers.IO) { dir.listFiles()?.forEach { it.delete() } }
+        throw e
+    }
+    return shareIntent(uris, commonMimeType(mimeTypes))
+}
+
+/** The type that covers every one of [mimeTypes]: their own, else the shared top level (image or video) with any subtype, else any type. */
+private fun commonMimeType(mimeTypes: List<String>): String = when {
+    mimeTypes.distinct().size == 1 -> mimeTypes.first()
+    mimeTypes.map { it.substringBefore('/') }.distinct().size == 1 -> mimeTypes.first().substringBefore('/') + "/*"
+    else -> "*/*"
+}
+
+/** Downloads the original of the server-only [item] into [dir]; returns the file and its type. */
+private suspend fun download(item: MediaItem, client: ImmichClient, http: OkHttpClient, dir: File): Pair<File, String> {
     val assetId = (item.id as MediaId.Remote).assetId
     val details = try {
         client.assetDetails(assetId)
@@ -61,11 +117,8 @@ suspend fun shareFile(item: MediaItem, client: ImmichClient, http: OkHttpClient,
     // A name from the server never reaches outside the directory, nor names the directory itself.
     val name = details?.originalFileName?.let { File(it).name }?.takeUnless { it.isBlank() || it.all { c -> c == '.' } }
         ?: "$assetId.${MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "bin"}"
-    val file = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "shared")
-        dir.listFiles()?.forEach { it.delete() }
-        dir.mkdirs()
-        val file = File(dir, name)
+    val file = File(dir, name)
+    withContext(Dispatchers.IO) {
         try {
             http.newCall(Request.Builder().url(client.originalUrl(assetId)).build()).execute().use { response ->
                 if (!response.isSuccessful) throw ImmichException("original of $assetId: HTTP ${response.code}")
@@ -75,9 +128,8 @@ suspend fun shareFile(item: MediaItem, client: ImmichClient, http: OkHttpClient,
             file.delete()
             throw e
         }
-        file
     }
-    return shareIntent(FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, file), mimeType)
+    return file to mimeType
 }
 
 /**

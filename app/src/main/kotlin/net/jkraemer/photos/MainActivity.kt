@@ -71,7 +71,7 @@ import net.jkraemer.photos.media.PhoneOrServerInfoSource
 import net.jkraemer.photos.media.PhoneOrServerTextRecognizer
 import net.jkraemer.photos.media.mapIntent
 import net.jkraemer.photos.media.localUriOf
-import net.jkraemer.photos.media.shareFile
+import net.jkraemer.photos.media.shareFiles
 import net.jkraemer.photos.media.shareIntent
 import net.jkraemer.photos.media.startShare
 import net.jkraemer.photos.media.trashRequest
@@ -408,7 +408,7 @@ class MainActivity : ComponentActivity() {
             val app = application as PhotosApplication
             shareJob = startShare(lifecycleScope, shareJob) {
                 try {
-                    startActivity(shareFile(item, app.immichClient, app.http, this@MainActivity))
+                    startActivity(shareFiles(listOf(item), app.immichClient, app.http, this@MainActivity))
                 } catch (_: IOException) {
                     Toast.makeText(this@MainActivity, "Couldn't download the photo", Toast.LENGTH_SHORT).show()
                 }

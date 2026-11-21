@@ -71,6 +71,8 @@ class MediaActionsTest {
     private val unreadableDetails = mutableSetOf<String>()
     /** File names the server reports, by asset id; IMG_4661.HEIC for the others. */
     private val fileNames = mutableMapOf<String, String>()
+    /** MIME types the server reports, by asset id; image/heic for the others. */
+    private val mimeTypes = mutableMapOf<String, String>()
 
     /**
      * FileProvider caches its roots in a static map for the life of the JVM,
@@ -107,12 +109,17 @@ class MediaActionsTest {
     @After fun stop() = server.shutdown()
 
     private fun details(assetId: String) = """
-        {"id": "$assetId", "originalFileName": "${fileNames[assetId] ?: "IMG_4661.HEIC"}", "originalMimeType": "image/heic",
+        {"id": "$assetId", "originalFileName": "${fileNames[assetId] ?: "IMG_4661.HEIC"}", "originalMimeType": "${mimeTypes[assetId] ?: "image/heic"}",
          "fileCreatedAt": "2026-10-13T04:29:57.294Z", "exifInfo": {}}
     """.trimIndent()
 
-    private fun share(item: MediaItem) = runBlocking { shareFile(item, client, http, context) }
-        .getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
+    private fun share(item: MediaItem) = share(listOf(item))
+
+    private fun share(items: List<MediaItem>, onProgress: (Int, Int) -> Unit = { _, _ -> }) =
+        runBlocking { shareFiles(items, client, http, context, onProgress) }
+            .getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
+
+    private val localImage = MediaItem(MediaId.Local(7), Instant.EPOCH, MediaKind.IMAGE, "image/jpeg", 0)
 
     private fun sharedFile(uri: Uri) = File(context.cacheDir, "shared/" + uri.lastPathSegment)
 
@@ -175,7 +182,7 @@ class MediaActionsTest {
     @Test fun `a share asked for while one is downloading is ignored`() = runBlocking {
         val shares = Collections.synchronizedList(mutableListOf<Intent>())
         val scope = CoroutineScope(Dispatchers.IO)
-        val share: suspend () -> Unit = { shares += shareFile(remoteItem("slow", Instant.EPOCH), client, http, context) }
+        val share: suspend () -> Unit = { shares += shareFiles(listOf(remoteItem("slow", Instant.EPOCH)), client, http, context) }
         val first = startShare(scope, null, share)
         // The first download is under way before the second share is asked for.
         while (server.requestCount < 2) delay(10)
@@ -214,5 +221,85 @@ class MediaActionsTest {
             send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
         )
         assertEquals(0, server.requestCount)
+    }
+
+    private fun streams(send: Intent) = send.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)!!
+
+    private fun twoServerPhotosAndALocalOne(): Intent {
+        fileNames["a"] = "a.heic"
+        fileNames["b"] = "b.heic"
+        return share(listOf(localImage, remoteItem("a", Instant.EPOCH), remoteItem("b", Instant.EPOCH)))
+    }
+
+    @Test fun `several items share as one multiple share with every uri granted`() {
+        val send = twoServerPhotosAndALocalOne()
+        assertEquals(Intent.ACTION_SEND_MULTIPLE, send.action)
+        assertEquals(
+            listOf(
+                Uri.parse("content://media/external/images/media/7"),
+                Uri.parse("content://net.jkraemer.photos.files/shared/a.heic"),
+                Uri.parse("content://net.jkraemer.photos.files/shared/b.heic"),
+            ),
+            streams(send),
+        )
+        val clip = send.clipData!!
+        assertEquals(streams(send), (0 until clip.itemCount).map { clip.getItemAt(it).uri })
+        assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+    }
+
+    @Test fun `a share of photos and videos is typed for any file`() {
+        fileNames["a"] = "a.mp4"
+        mimeTypes["a"] = "video/mp4"
+        fileNames["b"] = "b.heic"
+        assertEquals("*/*", share(listOf(remoteItem("a", Instant.EPOCH), remoteItem("b", Instant.EPOCH))).type)
+    }
+
+    @Test fun `photos only share as images`() {
+        fileNames["a"] = "a.jpg"
+        mimeTypes["a"] = "image/jpeg"
+        fileNames["b"] = "b.heic"
+        assertEquals("image/*", share(listOf(remoteItem("a", Instant.EPOCH), remoteItem("b", Instant.EPOCH))).type)
+    }
+
+    @Test fun `videos only share as videos`() {
+        fileNames["a"] = "a.mp4"
+        mimeTypes["a"] = "video/mp4"
+        fileNames["b"] = "b.mov"
+        mimeTypes["b"] = "video/quicktime"
+        assertEquals("video/*", share(listOf(remoteItem("a", Instant.EPOCH), remoteItem("b", Instant.EPOCH))).type)
+    }
+
+    @Test fun `several items of one type share with that type`() {
+        fileNames["a"] = "a.heic"
+        fileNames["b"] = "b.heic"
+        assertEquals("image/heic", share(listOf(remoteItem("a", Instant.EPOCH), remoteItem("b", Instant.EPOCH))).type)
+    }
+
+    @Test fun `the files of one share all stay until the next`() {
+        val first = streams(twoServerPhotosAndALocalOne()).drop(1).map { sharedFile(it) }
+        assertTrue(first.all { it.exists() })
+        fileNames["c"] = "c.heic"
+        share(remoteItem("c", Instant.EPOCH))
+        assertTrue(first.none { it.exists() })
+    }
+
+    @Test fun `progress counts the downloads`() {
+        fileNames["a"] = "a.heic"
+        fileNames["b"] = "b.heic"
+        val progress = mutableListOf<Pair<Int, Int>>()
+        share(listOf(localImage, remoteItem("a", Instant.EPOCH), remoteItem("b", Instant.EPOCH))) { done, total ->
+            progress += done to total
+        }
+        assertEquals(listOf(1 to 2, 2 to 2), progress)
+    }
+
+    @Test fun `a failed download fails the whole share and leaves none of its files`() {
+        fileNames["a"] = "a.heic"
+        try {
+            share(listOf(remoteItem("a", Instant.EPOCH), remoteItem("broken", Instant.EPOCH)))
+            fail("expected an IOException")
+        } catch (_: IOException) {
+        }
+        assertEquals(emptyList<String>(), File(context.cacheDir, "shared").list().orEmpty().toList())
     }
 }
