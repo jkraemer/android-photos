@@ -21,22 +21,17 @@ data class DeletionPlan(
  */
 fun deletionPlan(items: List<MediaItem>): DeletionPlan {
     val deletable = items.filter { it.stackCount == null }
-    val serverAssets = deletable.mapNotNull {
-        when (val id = it.id) {
-            is MediaId.Remote -> id.assetId
-            is MediaId.Local -> it.twinAssetId
-        }
-    }
-    val phoneFiles = deletable.mapNotNull { item ->
-        (item.id as? MediaId.Local)?.let { PhoneFile(it.mediaStoreId, item.kind) }
-    }
     return DeletionPlan(
         count = items.size,
-        serverAssets = serverAssets.toSet(),
-        phoneFiles = phoneFiles.toSet(),
+        serverAssets = deletable.mapNotNull { it.serverAssetId }.toSet(),
+        phoneFiles = deletable.mapNotNull { it.phoneFile }.toSet(),
         hasStack = deletable.size != items.size,
     )
 }
+
+/** The camera-roll file deleting [this] trashes on the phone: a phone item's own, never a server item's local twin. */
+val MediaItem.phoneFile: PhoneFile?
+    get() = (id as? MediaId.Local)?.let { PhoneFile(it.mediaStoreId, kind) }
 
 private const val RAW_COVER_SUFFIX = ".RAW-01.COVER.jpg"
 private const val RAW_ORIGINAL_SUFFIX = ".RAW-02.ORIGINAL.dng"

@@ -78,6 +78,10 @@ fun MediaItem.capturedAt(fallback: ZoneId): ZonedDateTime = takenAt.atZone(utcOf
 val MediaItem.mediaStoreId: Long?
     get() = (id as? MediaId.Local)?.mediaStoreId ?: localTwin
 
+/** The server's id for [this]: its own, or its server twin's; null for a photo only on the phone. */
+val MediaItem.serverAssetId: String?
+    get() = (id as? MediaId.Remote)?.assetId ?: twinAssetId
+
 /**
  * The moment an item was captured. Some videos and copied-in files have no
  * DATE_TAKEN (null or 0); those fall back to the file's modification time
