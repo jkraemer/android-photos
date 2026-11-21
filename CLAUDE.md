@@ -48,7 +48,9 @@ produces an unsigned APK.
   `pickMonth`), `Collage.kt` lays them out (`collageRows`,
   `rowHeightFraction`), `Thumbhash.kt` and `Documents.kt` tell photos apart;
   `MediaId` is `Local` (MediaStore id) or `Remote` (Immich asset id);
-  `Presence` says whether an item is on the phone, the server or both.
+  `Presence` says whether an item is on the phone, the server or both;
+  `Deletion.kt` plans a delete (`deletionPlan`: the server assets and
+  `PhoneFile`s for each trash; `rawCompanionName`).
 - **`app`** touches the system: `MediaStoreRepository` (query + observer
   flow), `MediaThumbnailFetcher` (Coil, via `ContentResolver.loadThumbnail`),
   `MediaActions` (share, trash request, map intent), `MediaStoreMetadataSource`
@@ -64,7 +66,9 @@ produces an unsigned APK.
   (phone file or server, per item), `PhoneOrServerInfoSource`,
   `PhoneOrServerTextRecognizer`,
   `AlbumsViewModel`, `SectionSwitch`, `AlbumsScreen`, `AlbumScreen`,
-  `ConnectionForm`; `PhotosApplication` owns the connection, the HTTP client,
+  `ConnectionForm`, `Selection` (ticked items), `SelectionBars`,
+  `DeletionViewModel` (check, confirm, server trash, then phone trash),
+  `RawCompanions` (a RAW cover's DNG), `DeletionDialog`; `PhotosApplication` owns the connection, the HTTP client,
   the caches, the `TimelineRepository`, the `PhotoChecks` and the
   `ExifCaptureOffsets`,
   `VideoPage`. `MainActivity` is the composition
@@ -151,6 +155,13 @@ produces an unsigned APK.
 - **No phone file outside `DCIM/Camera/` is ever changed or deleted** (Jens's
   rule, for later features too). Copies elsewhere (Syncthing) are there on
   purpose; they are only read, to spare downloads.
+- **Deletes go server first, on what the server holds now.** With a
+  connection, the plan is worked out only after a `TimelineRepository.refreshed`
+  that started after the delete was asked for succeeds, and again at confirm
+  (a changed plan is confirmed anew). The assets go to the Immich trash; only
+  once the server took them do the phone files go to Android's trash, and only
+  camera-roll files: `MediaId.Local` items and DNGs with `inCameraRoll`, never
+  a server item's `localTwin`. Stacks and albums never delete.
 - **The Library's server timeline refreshes on every return to the
   foreground** (`LifecycleStartEffect` in `LibraryScreen`), never blocking:
   the stored timeline shows first. A refresh is the overview with its ETag,

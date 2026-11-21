@@ -51,13 +51,15 @@ private const val FILE_PROVIDER_AUTHORITY = "net.jkraemer.photos.files"
 /**
  * The share sheet for [items]' original files, one item as a single send and
  * several as one multiple send. A phone copy is shared as is; a server-only
- * item's original is downloaded in turn through [http] (which adds the API
- * key) to `cacheDir/shared`, named as on the server inside a directory of the asset id, and [onProgress] is told
- * before the first download and after each how many of the downloads are done. The directory is
- * emptied once at the start, so all of this share's files stay until the next
- * share: share targets may read them after the sheet closes. Each file is
- * typed as the server's original, when the server says. No [items] is no share: null, and the last
- * share's files stay. Throws [IOException] when a download fails, leaving none of this share's files.
+ * item's original is downloaded in turn through [http] (which adds the API key)
+ * to `cacheDir/shared`, named as on the server inside a directory of the asset
+ * id, and [onProgress] is told before the first download and after each how
+ * many of the downloads are done. The directory is emptied once at the start,
+ * so all of this share's files stay until the next share: share targets may
+ * read them after the sheet closes. Each file is typed as the server's
+ * original, when the server says. No [items] is no share: null, and the last
+ * share's files stay. Throws [IOException] when a download fails, leaving none
+ * of this share's files.
  */
 suspend fun shareFiles(
     items: List<MediaItem>,
@@ -98,14 +100,20 @@ suspend fun shareFiles(
     return shareIntent(uris, commonMimeType(mimeTypes))
 }
 
-/** The type that covers every one of [mimeTypes]: their own, else the shared top level (image or video) with any subtype, else any type. */
+/**
+ * The type that covers every one of [mimeTypes]: their own, else the shared
+ * top level (image or video) with any subtype, else any type.
+ */
 private fun commonMimeType(mimeTypes: List<String>): String = when {
     mimeTypes.distinct().size == 1 -> mimeTypes.first()
     mimeTypes.map { it.substringBefore('/') }.distinct().size == 1 -> mimeTypes.first().substringBefore('/') + "/*"
     else -> "*/*"
 }
 
-/** Downloads the original of the server-only [item] into a directory of [dir] named by its asset id; returns the file and its type. */
+/**
+ * Downloads the original of the server-only [item] into a directory of [dir]
+ * named by its asset id; returns the file and its type.
+ */
 private suspend fun download(item: MediaItem, client: ImmichClient, http: OkHttpClient, dir: File): Pair<File, String> {
     val assetId = (item.id as MediaId.Remote).assetId
     // The id names a directory and a file; one that is not a plain name could reach outside [dir].
