@@ -19,9 +19,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -80,9 +82,14 @@ class GridScreenTest {
         level: ZoomLevel = ZoomLevel.LARGE,
         anchor: GridAnchor = bottom,
         onOpen: (MediaId) -> Unit = {},
+        selected: Set<MediaId>? = null,
+        onLongPress: ((MediaId) -> Unit)? = null,
     ) {
         compose.setContent {
-            GridScreen(items, level, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = onOpen)
+            GridScreen(
+                items, level, labels, anchor, onAnchorChange = {}, onLevelChange = {}, onOpen = onOpen,
+                selected = selected, onLongPress = onLongPress,
+            )
         }
         awaitGrid()
     }
@@ -266,6 +273,102 @@ class GridScreenTest {
         assertEquals(null, opened)
     }
 
+    @Test fun `a long press on a cell reports it and opens nothing`() {
+        var opened: MediaId? = null
+        val pressed = mutableListOf<MediaId>()
+        show(daily(3), onOpen = { opened = it }, onLongPress = { pressed += it })
+        val cell = centreOf("cell-3") - topLeftOf("grid")
+        compose.onNodeWithTag("grid").performTouchInput { longClick(cell) }
+        compose.waitForIdle()
+        assertEquals(listOf(MediaId.Local(3)), pressed)
+        assertEquals(null, opened)
+    }
+
+    @Test fun `without a long-press handler a held press opens the cell`() {
+        var opened: MediaId? = null
+        show(daily(3), onOpen = { opened = it })
+        val cell = centreOf("cell-3") - topLeftOf("grid")
+        compose.onNodeWithTag("grid").performTouchInput { longClick(cell) }
+        compose.waitForIdle()
+        assertEquals(MediaId.Local(3), opened)
+    }
+
+    @Test fun `a press that moves past the slop before the timeout is no long press`() {
+        val pressed = mutableListOf<MediaId>()
+        show(daily(3), onLongPress = { pressed += it })
+        val cell = centreOf("cell-3") - topLeftOf("grid")
+        compose.onNodeWithTag("grid").performTouchInput {
+            down(cell)
+            // Sideways, which the grid does not scroll with, so only the slop ends it.
+            advanceEventTime(50)
+            moveBy(Offset(-20f, 0f))
+            advanceEventTime(50)
+            moveBy(Offset(-20f, 0f))
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<MediaId>(), pressed)
+    }
+
+    @Test fun `a swipe across the cells reports no long press`() {
+        val pressed = mutableListOf<MediaId>()
+        show(daily(200), anchor = GridAnchor(MediaId.Local(100), pinnedToBottom = false), onLongPress = { pressed += it })
+        // Slower than the long-press timeout, so only the scroll ends it.
+        compose.onNodeWithTag("grid").performTouchInput { swipeUp(durationMillis = viewConfiguration.longPressTimeoutMillis * 2) }
+        compose.waitForIdle()
+        assertEquals(emptyList<MediaId>(), pressed)
+    }
+
+    @Test fun `a press on a flinging grid is no long press`() {
+        val pressed = mutableListOf<MediaId>()
+        show(daily(200), anchor = GridAnchor(MediaId.Local(100), pinnedToBottom = false), onLongPress = { pressed += it })
+        compose.onNodeWithTag("grid").performTouchInput {
+            swipeUp(durationMillis = 100)
+            // Still flinging when the finger comes down: the grid takes the press to stop.
+            advanceEventTime(50)
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<MediaId>(), pressed)
+    }
+
+    @Test fun `a pinch reports no long press`() {
+        val pressed = mutableListOf<MediaId>()
+        var level by mutableStateOf(ZoomLevel.LARGE)
+        compose.setContent {
+            GridScreen(
+                daily(200), level, labels, bottom, onAnchorChange = {}, onLevelChange = { level = it }, onOpen = {},
+                onLongPress = { pressed += it },
+            )
+        }
+        awaitGrid()
+        // Slower than the long-press timeout, so only the second finger and the pinch end it.
+        pinch(centreOf("grid"), from = 180f, to = 60f, durationMillis = 1_000)
+        compose.waitForIdle()
+        assertEquals(ZoomLevel.MEDIUM, level)
+        assertEquals(emptyList<MediaId>(), pressed)
+    }
+
+    @Test fun `accessibility services can long-press a cell`() {
+        val pressed = mutableListOf<MediaId>()
+        show(daily(3), onLongPress = { pressed += it })
+        compose.onNodeWithTag("cell-3").performSemanticsAction(SemanticsActions.OnLongClick)
+        assertEquals(listOf(MediaId.Local(3)), pressed)
+    }
+
+    @Test fun `selected cells show their tick`() {
+        show(daily(3), selected = setOf(MediaId.Local(2)))
+        compose.onNodeWithTag("selected-2", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("selected-1", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("cell-2").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        compose.onNodeWithTag("cell-1").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
+        // The tick sits 4 dp inside the photo's corner, which the selection moves 8 dp into the cell.
+        assertEquals(Offset(12f, 12f), topLeftOf("selected-2", useUnmergedTree = true) - topLeftOf("cell-2"))
+    }
+
     @Test fun `a cell asks for its thumbnail at its own size up front`() {
         val requests = mutableListOf<ImageRequest>()
         useFakeImages(requests = requests)
@@ -310,16 +413,19 @@ class GridScreenTest {
         return { level }
     }
 
-    private fun pinch(around: Offset, from: Float, to: Float) =
+    private fun pinch(around: Offset, from: Float, to: Float, durationMillis: Long = 400) =
         compose.onNodeWithTag("grid").performTouchInput {
             pinch(
                 start0 = around - Offset(from, 0f), end0 = around - Offset(to, 0f),
                 start1 = around + Offset(from, 0f), end1 = around + Offset(to, 0f),
-                durationMillis = 400,
+                durationMillis = durationMillis,
             )
         }
 
     private fun centreOf(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.center
+
+    private fun topLeftOf(tag: String, useUnmergedTree: Boolean = false) =
+        compose.onNodeWithTag(tag, useUnmergedTree).fetchSemanticsNode().boundsInRoot.topLeft
 
     @Test fun `pinching in switches to the month label`() {
         val level = showZoomable(daily(200), ZoomLevel.LARGE)

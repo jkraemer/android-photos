@@ -24,7 +24,11 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,7 +56,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -107,7 +113,9 @@ private class PinchFocus(val itemIndex: Int, val offsetY: Int)
  * [controlsHeight] tall under the status bar, the floating date sits below
  * them. Closing two fingers at [ZoomLevel.MEDIUM] hands [onShowMonths] the
  * photo under them, for the month view; without it the grid stops there.
- * The grid itself never shows [ZoomLevel.MONTHS].
+ * The grid itself never shows [ZoomLevel.MONTHS]. A finger held on a cell
+ * hands [onLongPress] its item; the cells in [selected] show a tick, and a
+ * tap still goes to [onOpen].
  */
 @Composable
 fun GridScreen(
@@ -121,6 +129,8 @@ fun GridScreen(
     modifier: Modifier = Modifier,
     controlsHeight: Dp = 0.dp,
     onShowMonths: ((MediaId) -> Unit)? = null,
+    selected: Set<MediaId>? = null,
+    onLongPress: ((MediaId) -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
 ) {
     val gridState = rememberLazyGridState()
@@ -203,6 +213,12 @@ fun GridScreen(
                 if (cell != null && cell == cellAt(gridState, current, firstEntry, startPaddingPx, up)) onOpen(current.items[cell].id)
             }
         }
+        val onLongPressAt by rememberUpdatedState { position: Offset ->
+            if (current != null) {
+                val cell = cellAt(gridState, current, firstEntry, startPaddingPx, position)
+                if (cell != null) onLongPress?.invoke(current.items[cell].id)
+            }
+        }
 
         val newestVisible by remember(current) {
             derivedStateOf { current?.let { newestVisibleItem(gridState, it, firstEntry) } }
@@ -240,7 +256,10 @@ fun GridScreen(
                 .pinchToZoom { zoomIn, focal -> onPinchStep(zoomIn, focal) }
                 // One detector for all cells: a clickable per cell made each new
                 // row slow to compose.
-                .taps { down, up -> onTap(down, up) }
+                .taps(
+                    onTap = { down, up -> onTap(down, up) },
+                    onLongPress = if (onLongPress == null) null else { position -> onLongPressAt(position) },
+                )
                 .testTag("grid"),
         ) {
             if (header != null) {
@@ -254,7 +273,12 @@ fun GridScreen(
                 contentType = { "cell" },
             ) { index ->
                 val item = current.items[index]
-                Cell(item, thumbnailPx, imagePx, onClick = { onOpen(item.id) })
+                Cell(
+                    item, thumbnailPx, imagePx,
+                    selected = selected?.let { item.id in it },
+                    onClick = { onOpen(item.id) },
+                    onLongClick = onLongPress?.let { { it(item.id) } },
+                )
             }
         }
 
@@ -286,18 +310,23 @@ fun GridScreen(
     }
 }
 
+/** A cell; [selected] is null unless the grid is selecting. */
 @Composable
-private fun Cell(item: MediaItem, thumbnailPx: Int, imagePx: Int, onClick: () -> Unit) {
+private fun Cell(item: MediaItem, thumbnailPx: Int, imagePx: Int, selected: Boolean?, onClick: () -> Unit, onLongClick: (() -> Unit)?) {
     Box(
         Modifier
             .aspectRatio(1f)
-            .background(Color.DarkGray)
-            // Touches reach the grid's one tap detector; this opens the cell for accessibility services.
+            // Touches reach the grid's one tap detector; this opens (or long-presses) the cell for accessibility services.
             .semantics(mergeDescendants = true) {
                 role = Role.Image
+                if (selected != null) this.selected = selected
                 onClick { onClick(); true }
+                if (onLongClick != null) onLongClick { onLongClick(); true }
             }
-            .testTag("cell-${item.id.key}"),
+            .testTag("cell-${item.id.key}")
+            // A selected photo shrinks inside its cell, the grid's background around it.
+            .padding(if (selected == true) SELECTED_INSET else 0.dp)
+            .background(Color.DarkGray),
     ) {
         val context = LocalPlatformContext.current
         val sources = LocalMediaSources.current
@@ -331,11 +360,28 @@ private fun Cell(item: MediaItem, thumbnailPx: Int, imagePx: Int, onClick: () ->
         } else if (item.presence == Presence.PHONE_ONLY) {
             BadgeIcon(CloudOffIcon, Modifier.align(Alignment.TopEnd).padding(4.dp).testTag("local-only-${item.id.key}"))
         }
+        if (selected == true) {
+            // The circle behind shows through the tick and rings it, readable over any photo.
+            Icon(
+                Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .size(20.dp)
+                    .background(Color.Black, CircleShape)
+                    .testTag("selected-${item.id.key}"),
+            )
+        }
     }
 }
 
 /** Between cells and rows. */
 private val GAP = 2.dp
+
+/** How far a selected photo shrinks from each side of its cell. */
+private val SELECTED_INSET = 8.dp
 
 /** White text with a dark shadow, readable over any photo. */
 internal val BADGE_TEXT = TextStyle(color = Color.White, fontSize = 12.sp, shadow = Shadow(Color.Black, blurRadius = 4f))
