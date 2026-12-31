@@ -7,7 +7,7 @@ import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.PhoneFile
 import net.jkraemer.photos.core.mediaStoreId
 import net.jkraemer.photos.core.phoneFile
-import net.jkraemer.photos.core.rawCompanionName
+import net.jkraemer.photos.core.rawOriginalName
 import net.jkraemer.photos.core.serverAssetId
 import net.jkraemer.photos.immich.ImmichClient
 import net.jkraemer.photos.immich.LocalFiles
@@ -34,7 +34,7 @@ class RawCompanions(private val local: LocalFiles, private val client: ImmichCli
             val assetId = item.serverAssetId?.takeIf { it in plan.serverAssets }
             if (!onPhone && assetId == null) continue
             val name = item.mediaStoreId?.let(names::get) ?: assetId?.let { client.assetDetails(it).originalFileName }
-            val companion = name?.let(::rawCompanionName) ?: continue
+            val companion = name?.let(::rawOriginalName) ?: continue
             if (onPhone) phoneCompanions += companion
             if (assetId != null) serverCompanions += companion
         }

@@ -32,10 +32,3 @@ fun deletionPlan(items: List<MediaItem>): DeletionPlan {
 /** The camera-roll file deleting [this] trashes on the phone: a phone item's own, never a server item's local twin. */
 val MediaItem.phoneFile: PhoneFile?
     get() = (id as? MediaId.Local)?.let { PhoneFile(it.mediaStoreId, kind) }
-
-private const val RAW_COVER_SUFFIX = ".RAW-01.COVER.jpg"
-private const val RAW_ORIGINAL_SUFFIX = ".RAW-02.ORIGINAL.dng"
-
-/** The DNG Google Camera saves beside a RAW shot's cover JPEG, or null for any other name. */
-fun rawCompanionName(fileName: String): String? =
-    if (fileName.endsWith(RAW_COVER_SUFFIX)) fileName.removeSuffix(RAW_COVER_SUFFIX) + RAW_ORIGINAL_SUFFIX else null

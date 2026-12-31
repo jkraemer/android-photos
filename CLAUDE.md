@@ -50,7 +50,7 @@ produces an unsigned APK.
   `MediaId` is `Local` (MediaStore id) or `Remote` (Immich asset id);
   `Presence` says whether an item is on the phone, the server or both;
   `Deletion.kt` plans a delete (`deletionPlan`: the server assets and
-  `PhoneFile`s for each trash; `rawCompanionName`).
+  `PhoneFile`s for each trash).
 - **`app`** touches the system: `MediaStoreRepository` (query + observer
   flow), `MediaThumbnailFetcher` (Coil, via `ContentResolver.loadThumbnail`),
   `MediaActions` (share, trash request, map intent), `MediaStoreMetadataSource`

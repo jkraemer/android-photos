@@ -3,7 +3,6 @@ package net.jkraemer.photos.core
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -62,14 +61,5 @@ class DeletionTest {
     @Test fun `count is the number of items`() {
         val plan = deletionPlan(listOf(item(1, t), remoteItem("b", t), item(5, t).copy(stackCount = 2)))
         assertEquals(3, plan.count)
-    }
-
-    @Test fun `a RAW cover names its DNG`() {
-        assertEquals(
-            "PXL_20261020_120000123.RAW-02.ORIGINAL.dng",
-            rawCompanionName("PXL_20261020_120000123.RAW-01.COVER.jpg"),
-        )
-        assertNull(rawCompanionName("PXL_1.jpg"))
-        assertNull(rawCompanionName("PXL_1.RAW-02.ORIGINAL.dng"))
     }
 }
