@@ -278,6 +278,8 @@ class MainActivityTest {
                 compose.onNodeWithTag("timestamp").assertTextEquals(utc.timestamp(photo))
 
                 changeTimeZone(app, TimeZone.getTimeZone("Asia/Tokyo"))
+                // The Library is ordered in the new zone on a background thread, which Compose does not wait for.
+                awaitText(tokyo.timestamp(photo))
                 compose.onNodeWithTag("timestamp").assertTextEquals(tokyo.timestamp(photo))
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 // The grid dates the photo on the new zone's day.
