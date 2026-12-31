@@ -50,6 +50,15 @@ class AlbumsViewModel(
     /** The open album's items in timeline order, with its zone; null while none is open or nothing is stored yet. */
     val albumItems: StateFlow<Timeline?> = _albumItems.asStateFlow()
 
+    /** The ticked items of the open album; items that leave it are unticked, and it ends with the album. */
+    val albumSelection = Selection()
+
+    init {
+        viewModelScope.launch {
+            albumItems.collect { it?.let(albumSelection::keepOnly) }
+        }
+    }
+
     // The open album's grid and detail view, apart from the Library's.
     private val _albumZoomLevel = MutableStateFlow(ZoomLevel.LARGE)
     val albumZoomLevel: StateFlow<ZoomLevel> = _albumZoomLevel.asStateFlow()
@@ -147,6 +156,7 @@ class AlbumsViewModel(
     }
 
     fun closeAlbum() {
+        albumSelection.end()
         albumLoading?.cancel()
         _openAlbumId.value = null
         _albumItems.value = null

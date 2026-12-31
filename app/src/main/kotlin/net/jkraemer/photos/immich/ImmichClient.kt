@@ -8,6 +8,7 @@ import java.time.ZoneOffset
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.jkraemer.photos.core.DNG_MIME_TYPE
 import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichAssetDetails
@@ -35,7 +36,10 @@ sealed interface ConnectionCheck {
 }
 
 /** A request after the connection check failed: a non-2xx answer, or a 2xx one that cannot be read. */
-class ImmichException(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class ImmichException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** The server refused the request because the API key lacks the permission it needs. */
+class ImmichPermissionException(message: String) : ImmichException(message)
 
 /** An answer to a request that may carry `If-None-Match`; [serverDate] is the server's clock at the answer. */
 sealed interface Conditional<out T> {
@@ -141,7 +145,7 @@ class ImmichClient(private val http: Call.Factory, private val connection: () ->
                 .put("originalFileName", JSONObject().put("endsWith", ".dng"))
                 .put("visibility", JSONObject().put("eq", "timeline")),
             ::parseDetails,
-        ).filter { it.mimeType == "image/dng" }.map { it.id }.toSet()
+        ).filter { it.mimeType == DNG_MIME_TYPE }.map { it.id }.toSet()
 
     /** The visible text boxes Immich's OCR found in the photo, as normalised corners. */
     suspend fun textBoxes(assetId: String): List<TextBox> = getJson("/api/assets/$assetId/ocr") { body ->
@@ -178,6 +182,18 @@ class ImmichClient(private val http: Call.Factory, private val connection: () ->
         }
     }
 
+    /** Moves the assets to the server's trash, where they can be restored; needs the key's `asset.delete` permission. */
+    suspend fun trash(assetIds: Set<String>) = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("ids", JSONArray(assetIds)).put("force", false)
+        http.newCall(delete("/api/assets", body.toString())).execute().use { response ->
+            val path = response.request.url.encodedPath
+            when {
+                response.code == 403 -> throw ImmichPermissionException("$path: HTTP 403")
+                !response.isSuccessful -> throw ImmichException("$path: HTTP ${response.code}")
+            }
+        }
+    }
+
     suspend fun assetDetails(assetId: String): ImmichAssetDetails =
         getJson("/api/assets/$assetId") { parseDetails(JSONObject(it)) }
 
@@ -194,10 +210,14 @@ class ImmichClient(private val http: Call.Factory, private val connection: () ->
     private fun get(c: ImmichConnection, path: String) =
         Request.Builder().url(c.serverUrl + path).tag(ImmichConnection::class.java, c).build()
 
-    private fun post(path: String, json: String): Request {
+    private fun post(path: String, json: String) = withJson("POST", path, json)
+
+    private fun delete(path: String, json: String) = withJson("DELETE", path, json)
+
+    private fun withJson(method: String, path: String, json: String): Request {
         val c = requireConnection()
         return Request.Builder().url(c.serverUrl + path).tag(ImmichConnection::class.java, c)
-            .post(json.toRequestBody("application/json".toMediaType())).build()
+            .method(method, json.toRequestBody("application/json".toMediaType())).build()
     }
 
     private suspend fun <T> getJson(path: String, parse: (String) -> T): T =

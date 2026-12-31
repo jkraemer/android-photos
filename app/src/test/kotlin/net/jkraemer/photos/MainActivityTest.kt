@@ -1,25 +1,35 @@
 package net.jkraemer.photos
 
 import android.Manifest
+import android.app.PendingIntent
+import android.content.ClipData
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -29,6 +39,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -38,6 +49,7 @@ import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Collections
 import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -59,13 +71,23 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 /**
  * MediaStore with a camera roll of [photos] photos a day apart, MediaStore ids 1 (newest) to [photos],
- * named `PXL_<id>.jpg`; every query gets them all, in the columns it asks for.
+ * named `PXL_<id>.jpg`; every query gets them all, in the columns it asks for. A trash request is
+ * answered with an intent for Android's dialog, and the URIs it names are added to [trashRequests].
  */
 abstract class CameraRollProvider(private val photos: Int, private val newestMs: Long = NEWEST_PHOTO_MS) : ContentProvider() {
     override fun onCreate() = true
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        if (method != "create_trash_request") return null
+        val clip = extras!!.getParcelable("clip_data", ClipData::class.java)!!
+        trashRequests += (0 until clip.itemCount).map { clip.getItemAt(it).uri }
+        val dialog = PendingIntent.getActivity(context, 0, Intent("trash dialog"), PendingIntent.FLAG_IMMUTABLE)
+        return Bundle().apply { putParcelable("result", dialog) }
+    }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor =
         MatrixCursor(projection!!).apply {
@@ -90,6 +112,11 @@ abstract class CameraRollProvider(private val photos: Int, private val newestMs:
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
+
+    companion object {
+        /** The URIs of each trash request so far; static, as Robolectric creates the provider itself. */
+        val trashRequests: MutableList<List<Uri>> = Collections.synchronizedList(mutableListOf())
+    }
 }
 
 class OnePhotoMediaProvider : CameraRollProvider(1)
@@ -146,6 +173,12 @@ class MainActivityTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
         assertTrue(Manifest.permission.INTERNET in info.requestedPermissions.orEmpty())
+    }
+
+    @Test fun `declares media management, with which Android trashes without its own dialog`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        assertTrue(Manifest.permission.MANAGE_MEDIA in info.requestedPermissions.orEmpty())
     }
 
     /** Launches with full media access and the fake Immich [immich], stored as the connection when [connected]. */
@@ -401,24 +434,164 @@ class MainActivityTest {
         }
     }
 
-    @Test fun `a photo backed up on the server cannot be deleted, a phone-only one can`() {
+    /** PXL_1.jpg as the camera roll has it (same name, size and capture time), so photo 1 is backed up as `twin-1`. */
+    private val twinOfPhoto1 = """
+        {"id":"twin-1","originalFileName":"PXL_1.jpg","originalMimeType":"image/jpeg","fileCreatedAt":"2026-10-14T17:46:40Z",
+         "localDateTime":"2026-10-14T19:46:40Z","updatedAt":"2026-10-14T18:00:00Z","isTrashed":false,
+         "exifInfo":{"fileSizeInByte":1000000}}"""
+
+    /** Bodies of the fake server's trash requests; its dispatcher adds them on the server's thread. */
+    private val trashBodies: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    /** Launches connected into the two-photo Library, photo 1 backed up, and waits for the server's photo. */
+    private fun showBackedUpLibrary(): ActivityScenario<MainActivity> {
         useFakeImages()
         Robolectric.setupContentProvider(TwoPhotosMediaProvider::class.java, MediaStore.AUTHORITY)
-        // PXL_1.jpg as the camera roll has it: same name, size and capture time.
-        val twin = """
-            {"id":"twin-1","originalFileName":"PXL_1.jpg","originalMimeType":"image/jpeg","fileCreatedAt":"2026-10-14T17:46:40Z",
-             "localDateTime":"2026-10-14T19:46:40Z","updatedAt":"2026-10-14T18:00:00Z","isTrashed":false,
-             "exifInfo":{"fileSizeInByte":1000000}}"""
-        launch(connected = true, fakeImmichServer(namedHits = listOf(twin))).use { scenario ->
+        CameraRollProvider.trashRequests.clear()
+        return launch(connected = true, fakeImmichServer(namedHits = listOf(twinOfPhoto1), trashBodies = trashBodies)).also {
             awaitTag("cell-$LIBRARY_ASSET")
+            compose.waitForIdle()
+        }
+    }
+
+    private fun longPress(tag: String) {
+        val cell = boundsOf(tag).center - boundsOf("grid").topLeft
+        compose.onNodeWithTag("grid").performTouchInput { longClick(cell) }
+        compose.waitForIdle()
+    }
+
+    /** The last haptic feedback each view under [view] performed; Robolectric records Compose's on an ancestor of its view. */
+    private fun lastHapticsIn(view: View): Set<Int> =
+        setOf(shadowOf(view).lastHapticFeedbackPerformed()) + ((view as? ViewGroup)?.children?.flatMap { lastHapticsIn(it) } ?: emptySequence())
+
+    private fun isTicked(id: String) = compose.onAllNodes(hasTestTag("selected-$id"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun `a backed-up photo can be deleted from the detail view, and a phone-only one offers Delete too`() {
+        showBackedUpLibrary().use { scenario ->
+            compose.onNodeWithTag("cell-2").performClick()
+            compose.onNodeWithContentDescription("Share").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Delete").assertIsDisplayed()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
             compose.onNodeWithTag("cell-1").performClick()
             compose.onNodeWithContentDescription("Share").assertIsDisplayed()
-            compose.onNodeWithContentDescription("Delete").assertDoesNotExist()
-            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithContentDescription("Delete").performClick()
+            awaitText("Delete 1 photo?")
+            compose.onNodeWithText("They go to the Immich trash, and the phone copies to Android's trash.").assertIsDisplayed()
+        }
+    }
 
+    @Test fun `a long press starts selecting and hides the section switch`() {
+        showOnePhotoLibrary(connected = false).use { scenario ->
+            longPress("cell-1")
+            assertTrue(isTicked("1"))
+            compose.onNodeWithText("1 selected").assertIsDisplayed()
+            compose.onNodeWithText("Share").assertIsDisplayed()
+            compose.onNodeWithText("Delete").assertIsDisplayed()
+            compose.onNodeWithTag("section-library").assertDoesNotExist()
+            var haptics = emptySet<Int>()
+            scenario.onActivity { haptics = lastHapticsIn(it.window.decorView) }
+            assertTrue(HapticFeedbackConstants.LONG_PRESS in haptics)
+        }
+    }
+
+    @Test fun `back ends selecting`() {
+        showOnePhotoLibrary(connected = false).use { scenario ->
+            longPress("cell-1")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            assertFalse(isTicked("1"))
+            compose.onNodeWithText("1 selected").assertDoesNotExist()
+            compose.onNodeWithTag("section-library").assertIsSelected()
+        }
+    }
+
+    @Test fun `tapping while selecting ticks instead of opening`() {
+        showBackedUpLibrary().use {
+            longPress("cell-1")
             compose.onNodeWithTag("cell-2").performClick()
-            compose.onNodeWithContentDescription("Delete").assertIsDisplayed()
+            compose.onNodeWithText("2 selected").assertIsDisplayed()
+            assertTrue(isTicked("1") && isTicked("2"))
+            compose.onNodeWithTag("timestamp").assertDoesNotExist()
+        }
+    }
+
+    @Test fun `deleting a selection trashes it on the server`() {
+        showBackedUpLibrary().use {
+            longPress("cell-1")
+            compose.onNodeWithTag("cell-2").performClick()
+            compose.onNodeWithText("Delete").performClick()
+            awaitText("Delete 2 photos?")
+            compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("2 selected")).fetchSemanticsNodes().isEmpty() }
+            assertEquals(listOf("""{"ids":["twin-1"],"force":false}"""), trashBodies.toList())
+            // And the phone's files go to Android's trash, each in its own collection.
+            assertEquals(
+                listOf(setOf(Uri.parse("content://media/external/images/media/1"), Uri.parse("content://media/external/images/media/2"))),
+                CameraRollProvider.trashRequests.map { it.toSet() },
+            )
+        }
+    }
+
+    /** Waits for a toast; it may be all that changes, so the condition itself runs the main looper, where a share ends. */
+    private fun awaitToast(): String {
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            ShadowToast.getTextOfLatestToast() != null
+        }
+        return ShadowToast.getTextOfLatestToast()
+    }
+
+    @Test fun `a failed share of one says the photo could not be downloaded`() {
+        showBackedUpLibrary().use {
+            // The server's photo has no original to download.
+            longPress("cell-$LIBRARY_ASSET")
+            compose.onNodeWithText("Share").performClick()
+            assertEquals("Couldn't download the photo", awaitToast())
+        }
+    }
+
+    @Test fun `a failed share of several says the photos could not be downloaded`() {
+        showBackedUpLibrary().use {
+            // The server's photo has no original to download.
+            longPress("cell-1")
+            compose.onNodeWithTag("cell-$LIBRARY_ASSET").performClick()
+            compose.onNodeWithText("Share").performClick()
+            assertEquals("Couldn't download the photos", awaitToast())
+            // A share leaves the selection, for sharing the same photos again.
+            compose.onNodeWithText("2 selected").assertIsDisplayed()
+        }
+    }
+
+    @Test fun `rotation keeps the selection`() {
+        showOnePhotoLibrary(connected = false).use { scenario ->
+            longPress("cell-1")
+            scenario.recreate()
+            awaitTag("cell-1")
+            assertTrue(isTicked("1"))
+            compose.onNodeWithText("1 selected").assertIsDisplayed()
+        }
+    }
+
+    @Test fun `rotation keeps the delete confirmation`() {
+        showBackedUpLibrary().use { scenario ->
+            longPress("cell-1")
+            compose.onNodeWithText("Delete").performClick()
+            awaitText("Delete 1 photo?")
+            scenario.recreate()
+            awaitText("Delete 1 photo?")
+            compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+            // Confirming asks the server again, after the refresh the recreated Library started; nothing
+            // in Compose changes meanwhile, so the condition itself runs the main looper that refresh needs.
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                CameraRollProvider.trashRequests.isNotEmpty()
+            }
+            assertEquals(listOf("""{"ids":["twin-1"],"force":false}"""), trashBodies.toList())
+            assertEquals(
+                listOf(setOf(Uri.parse("content://media/external/images/media/1"))),
+                CameraRollProvider.trashRequests.map { it.toSet() },
+            )
         }
     }
 

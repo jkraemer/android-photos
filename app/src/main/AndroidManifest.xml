@@ -12,6 +12,11 @@
          up; the system geocoder (on GrapheneOS its own server) also refuses
          apps without this permission. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Never requested: granted in Settings › Apps › Special app access ›
+         Media management, it lets the user skip Android's trash dialog. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_MEDIA"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".PhotosApplication"

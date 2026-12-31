@@ -323,7 +323,7 @@ private fun CollageTile(item: MediaItem, zone: ZoneId, sizePx: Int, onOpen: (Med
             .clip(CORNER)
             .background(Color.DarkGray)
             // The list scrolls only vertically; the tap detector keeps a sideways drag from opening the photo.
-            .taps { _, _ -> open() }
+            .taps(onTap = { _, _ -> open() })
             .semantics(mergeDescendants = true) {
                 role = Role.Image
                 onClick { open(); true }

@@ -121,6 +121,7 @@ class PhotoInfoTest {
     @Test fun `a RAW cover names its DNG sibling`() {
         assertEquals("PXL_20260713_164100123.RAW-02.ORIGINAL.dng", rawOriginalName("PXL_20260713_164100123.RAW-01.COVER.jpg"))
         assertNull(rawOriginalName("PXL_20260713_164100123.jpg"))
+        assertNull(rawOriginalName("PXL_20260713_164100123.RAW-02.ORIGINAL.dng"))
     }
 
     @Test fun `durations are minutes and seconds`() {

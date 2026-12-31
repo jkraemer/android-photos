@@ -24,6 +24,7 @@ import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.Month
 import net.jkraemer.photos.core.PhotoCheck
 import net.jkraemer.photos.core.looksLikeDocument
+import net.jkraemer.photos.core.serverAssetId
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -261,10 +262,6 @@ class PhotoChecks(
 
     private fun checksFile() = File(storeDir, "checks.json")
 }
-
-/** The server's id for [this]: its own, or its server twin's; null for a photo only on the phone. */
-private val MediaItem.serverAssetId: String?
-    get() = (id as? MediaId.Remote)?.assetId ?: twinAssetId
 
 /** From the start of [month] on the earliest clock to the start of the next on the latest, as `[from, to)`. */
 private fun rangeOf(month: YearMonth): Pair<Instant, Instant> =

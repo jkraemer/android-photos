@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -19,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import net.jkraemer.photos.core.DNG_MIME_TYPE
 import net.jkraemer.photos.core.ImmichAsset
 import net.jkraemer.photos.core.ImmichSearchHit
 import net.jkraemer.photos.core.MonthCount
@@ -28,7 +30,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "TimelineRepository"
-private const val DNG_MIME_TYPE = "image/dng"
 
 /** Month keys name stored files, so only a plain date may become one. */
 private val MONTH_KEY = Regex("""\d{4}-\d{2}-\d{2}""")
@@ -104,20 +105,45 @@ class TimelineRepository(
             val serverUrl = server() ?: return
             val started = coroutineScope {
                 val job = launch(start = CoroutineStart.LAZY) { refreshOnce(serverUrl, phoneNames) }
-                val free = lock.withLock {
-                    val free = !clearing && running?.isActive != true
-                    if (free) {
-                        running = job
-                        job.start()
-                    }
-                    free
-                }
+                val free = lock.withLock { !clearing && runningOrStarted(job) == job }
                 if (free) job.join() else job.cancel()
                 free
             }
             if (!started || server() == serverUrl) return
         }
     }
+
+    /**
+     * Refreshes as [refresh] does, but waits for a refresh already running and then runs one of its own,
+     * so the server is asked after the call. True when that refresh took in the server's answer, or
+     * without a server, as there is nothing to ask; false when it failed, [clear] ran, or the server
+     * was switched meanwhile.
+     */
+    suspend fun refreshed(phoneNames: Set<String>): Boolean {
+        val serverUrl = server() ?: return true
+        return coroutineScope {
+            val own = async(start = CoroutineStart.LAZY) { refreshOnce(serverUrl, phoneNames) }
+            while (true) {
+                val current = lock.withLock { if (clearing) null else runningOrStarted(own) }
+                if (current == null) {
+                    own.cancel()
+                    return@coroutineScope false
+                }
+                if (current == own) break
+                current.join()
+            }
+            own.join()
+            // clear() cancels it, and a cancelled refresh has taken in nothing.
+            !own.isCancelled && own.await()
+        }
+    }
+
+    /** Under [lock]: the refresh that runs; when none does, [job], started as the one that runs. */
+    private fun runningOrStarted(job: Job): Job =
+        running?.takeIf { it.isActive } ?: job.also {
+            running = it
+            it.start()
+        }
 
     /**
      * Drops the stored timeline (on disconnect). A running refresh is cancelled and waited for, so it
@@ -139,25 +165,27 @@ class TimelineRepository(
         }
     }
 
-    private suspend fun refreshOnce(serverUrl: String, phoneNames: Set<String>) {
+    /** True when the server's answer was taken in, which shows even when not all of it could be stored. */
+    private suspend fun refreshOnce(serverUrl: String, phoneNames: Set<String>): Boolean {
         load()
         val before = lock.withLock { stored }?.takeIf { it.serverUrl == serverUrl }
         val after = try {
             fetched(serverUrl, before, phoneNames)
         } catch (e: IOException) {
             Log.i(TAG, "Refresh failed, keeping stored data: $e")
-            return
+            return false
         }
         lock.withLock {
             // clear() cancels under the lock: once it has, nothing may be written.
             currentCoroutineContext().ensureActive()
             // The client asks whichever server is connected, so answers since a switch came from another one.
-            if (server() != serverUrl) return
+            if (server() != serverUrl) return false
             // Unless all of it is on disk, the next refresh works from what the disk holds, so it
             // fetches again whatever could not be stored.
             if (withContext(Dispatchers.IO) { write(before, after) }) stored = after
             _timeline.value = after.toServerTimeline()
         }
+        return true
     }
 
     /** The refreshed timeline; nothing is stored or shown until the whole of it is in hand. */

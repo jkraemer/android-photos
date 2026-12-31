@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -16,6 +17,7 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -32,13 +34,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -54,8 +62,10 @@ import net.jkraemer.photos.core.GeoPoint
 import net.jkraemer.photos.core.ImmichAlbum
 import net.jkraemer.photos.core.LocationAsk
 import net.jkraemer.photos.core.MediaAccess
+import net.jkraemer.photos.core.MediaId
 import net.jkraemer.photos.core.MediaItem
 import net.jkraemer.photos.core.ZoomLevel
+import net.jkraemer.photos.core.canTrash
 import net.jkraemer.photos.immich.ImmichConnection
 import net.jkraemer.photos.immich.MediaStoreLocalFiles
 import net.jkraemer.photos.media.GeocoderPlaceNames
@@ -69,15 +79,17 @@ import net.jkraemer.photos.media.MediaThumbnailKeyer
 import net.jkraemer.photos.media.MlKitTextRecognizer
 import net.jkraemer.photos.media.PhoneOrServerInfoSource
 import net.jkraemer.photos.media.PhoneOrServerTextRecognizer
+import net.jkraemer.photos.media.RawCompanions
 import net.jkraemer.photos.media.mapIntent
-import net.jkraemer.photos.media.localUriOf
-import net.jkraemer.photos.media.shareFile
-import net.jkraemer.photos.media.shareIntent
+import net.jkraemer.photos.media.shareFiles
 import net.jkraemer.photos.media.startShare
 import net.jkraemer.photos.media.trashRequest
+import net.jkraemer.photos.ui.DeletionDialog
 import net.jkraemer.photos.ui.PermissionGate
+import net.jkraemer.photos.ui.SELECTION_TOP_BAR_HEIGHT
 import net.jkraemer.photos.ui.Section
 import net.jkraemer.photos.ui.SectionSwitch
+import net.jkraemer.photos.ui.SelectionBars
 import net.jkraemer.photos.ui.albums.AlbumScreen
 import net.jkraemer.photos.ui.albums.AlbumsScreen
 import net.jkraemer.photos.ui.albums.ConnectionForm
@@ -149,18 +161,7 @@ class MainActivity : ComponentActivity() {
                         // the activity and would leak it on every rotation.
                         val viewModel: PhotosViewModel = viewModel(
                             factory = viewModelFactory {
-                                initializer {
-                                    val application = this[APPLICATION_KEY] as PhotosApplication
-                                    val resolver = application.contentResolver
-                                    val library = LibraryRepository(
-                                        MediaStoreRepository(resolver) { application.zone.value },
-                                        application.timelineRepository,
-                                        MediaStoreLocalFiles(resolver),
-                                        application.captureOffsets::offsetOf,
-                                        application.zone,
-                                    )
-                                    PhotosViewModel(library)
-                                }
+                                initializer { PhotosViewModel(libraryRepository(this[APPLICATION_KEY] as PhotosApplication)) }
                             },
                         )
                         val albumsViewModel: AlbumsViewModel = viewModel(
@@ -180,6 +181,7 @@ class MainActivity : ComponentActivity() {
                         val connection by albumsViewModel.connection.collectAsStateWithLifecycle()
                         val sources = remember(connection != null) { app.mediaSources(connection) }
                         CompositionLocalProvider(LocalMediaSources provides sources) { Sections(viewModel, albumsViewModel) }
+                        DeletionSteps(viewModel.selection)
                     }
                 }
             }
@@ -199,6 +201,8 @@ class MainActivity : ComponentActivity() {
         val connection by albums.connection.collectAsStateWithLifecycle()
         val openItemId by photos.openItemId.collectAsStateWithLifecycle()
         val openAlbumItemId by albums.openAlbumItemId.collectAsStateWithLifecycle()
+        val librarySelected by photos.selection.selected.collectAsStateWithLifecycle()
+        val albumSelected by albums.albumSelection.selected.collectAsStateWithLifecycle()
         val showsForm = section == Section.ALBUMS && (connection == null || editingServer)
         fun showLibrary() {
             section = Section.LIBRARY
@@ -207,6 +211,8 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = section == Section.ALBUMS) {
             if (editingServer && connection != null) editingServer = false else showLibrary()
         }
+        // Back ends the Library's selection; an album's ends in its own screen.
+        BackHandler(enabled = section == Section.LIBRARY && librarySelected != null, onBack = photos.selection::end)
         val albumsShown = section == Section.ALBUMS && !showsForm
         Box(Modifier.fillMaxSize()) {
             KeptSection(shown = section == Section.LIBRARY) { LibraryScreen(photos, connection) }
@@ -247,9 +253,11 @@ class MainActivity : ComponentActivity() {
                     onCancel = { if (connection == null) showLibrary() else editingServer = false },
                 )
             }
-            // Hidden in the form and while a photo is open, which has its own controls.
+            // Hidden in the form, while a photo is open, which has its own controls, and while
+            // selecting, whose bar takes its place.
             val photoOpen = if (section == Section.LIBRARY) openItemId != null else openAlbumItemId != null
-            if (!showsForm && !photoOpen) {
+            val selecting = (if (section == Section.LIBRARY) librarySelected else albumSelected) != null
+            if (!showsForm && !photoOpen && !selecting) {
                 SectionSwitch(
                     section,
                     onSelect = { selected ->
@@ -310,6 +318,7 @@ class MainActivity : ComponentActivity() {
         val level by viewModel.zoomLevel.collectAsStateWithLifecycle()
         val anchor by viewModel.gridAnchor.collectAsStateWithLifecycle()
         val openItemId by viewModel.openItemId.collectAsStateWithLifecycle()
+        val selected by viewModel.selection.selected.collectAsStateWithLifecycle()
         val labels = rememberDateLabels(timeline.zone)
         val sources = LocalMediaSources.current
         val text = remember(sources) { phoneOrServerTextRecognizer(sources) }
@@ -339,8 +348,22 @@ class MainActivity : ComponentActivity() {
                     anchor,
                     onAnchorChange = viewModel::anchorGrid,
                     onLevelChange = viewModel::setZoomLevel,
-                    onOpen = viewModel::open,
+                    onOpen = if (selected != null) viewModel.selection::toggle else viewModel::open,
+                    controlsHeight = if (selected != null) SELECTION_TOP_BAR_HEIGHT else 0.dp,
                     onShowMonths = viewModel::showMonths,
+                    selected = selected,
+                    onLongPress = selectingLongPress(viewModel.selection, selected != null),
+                )
+            }
+            selected?.let { ids ->
+                val chosen = items.filter { it.id in ids }
+                SelectionBars(
+                    ids.size,
+                    onEnd = viewModel.selection::end,
+                    onShare = { share(chosen) },
+                    onDelete = { deletion.delete(ids) },
+                    deleteBlockedByStack = chosen.any { !it.canTrash },
+                    shareProgress = shareProgress,
                 )
             }
             openItemId?.let { id ->
@@ -358,7 +381,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** [album]'s items in the timeline grid, with the Library's detail view minus trash; see [AlbumScreen] for [shown]. */
+    /**
+     * [album]'s items in the timeline grid, with the Library's detail view minus trash, and a selection
+     * to share; see [AlbumScreen] for [shown].
+     */
     @Composable
     private fun AlbumSection(albums: AlbumsViewModel, album: ImmichAlbum, shown: Boolean) {
         val timeline by albums.albumItems.collectAsStateWithLifecycle()
@@ -366,6 +392,7 @@ class MainActivity : ComponentActivity() {
         val level by albums.albumZoomLevel.collectAsStateWithLifecycle()
         val anchor by albums.albumGridAnchor.collectAsStateWithLifecycle()
         val openItemId by albums.openAlbumItemId.collectAsStateWithLifecycle()
+        val selected by albums.albumSelection.selected.collectAsStateWithLifecycle()
         val sources = LocalMediaSources.current
         val text = remember(sources) { phoneOrServerTextRecognizer(sources) }
         AlbumScreen(
@@ -378,7 +405,7 @@ class MainActivity : ComponentActivity() {
             onAnchorChange = albums::anchorAlbumGrid,
             onLevelChange = albums::setAlbumZoomLevel,
             openItemId = openItemId,
-            onOpen = albums::openAlbumItem,
+            onOpen = if (selected != null) albums.albumSelection::toggle else albums::openAlbumItem,
             onCloseItem = albums::closeAlbumItem,
             actions = detailActions,
             info = phoneOrServerInfoSource,
@@ -386,38 +413,103 @@ class MainActivity : ComponentActivity() {
             locationGranted = locationGranted,
             coverCandidates = rememberCoverCandidates(items),
             onBack = albums::closeAlbum,
+            selected = selected,
+            onLongPress = selectingLongPress(albums.albumSelection, selected != null),
+            onEndSelection = albums.albumSelection::end,
+            onShareSelection = { selected?.let { ids -> share(items.orEmpty().filter { it.id in ids }) } },
+            shareProgress = shareProgress,
             shown = shown,
         )
+    }
+
+    /**
+     * A long press on a cell: starts selecting with it, felt as a long press, or ticks it while
+     * [selecting], as a tap would; starting again would drop the photos already ticked.
+     */
+    @Composable
+    private fun selectingLongPress(selection: Selection, selecting: Boolean): (MediaId) -> Unit {
+        val haptic = LocalHapticFeedback.current
+        return { id ->
+            if (selecting) {
+                selection.toggle(id)
+            } else {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                selection.start(id)
+            }
+        }
+    }
+
+    /** Runs deletes for the Library's detail view and selection; outlives the activity, as the others do. */
+    private val deletion: DeletionViewModel by viewModels {
+        viewModelFactory {
+            initializer {
+                val application = this[APPLICATION_KEY] as PhotosApplication
+                DeletionViewModel(
+                    libraryRepository(application),
+                    ServerTrash(application.immichClient::trash),
+                    RawCompanions(MediaStoreLocalFiles(application.contentResolver), application.immichClient),
+                    // With media management Android trashes without asking, so the app's dialog has to.
+                    androidConfirmsTrash = { !MediaStore.canManageMedia(application) },
+                    // The connection the client and the Library's timeline use.
+                    server = { application.connection.value?.serverUrl },
+                )
+            }
+        }
+    }
+
+    /**
+     * The delete's dialogs, and its phone step: once the server has trashed its part, the camera-roll
+     * files go to Android's trash, and the Library's [selection] ends.
+     */
+    @Composable
+    private fun DeletionSteps(selection: Selection) {
+        val state by deletion.state.collectAsStateWithLifecycle()
+        DeletionDialog(state, onConfirm = deletion::confirm, onDismiss = deletion::dismiss)
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(lifecycle) {
+            // Android's dialog starts only while the activity is; a delete finished meanwhile waits.
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                deletion.deleted.collect { files ->
+                    if (files.isNotEmpty()) confirmTrash.launch(IntentSenderRequest.Builder(trashRequest(contentResolver, files)).build())
+                    selection.end()
+                }
+            }
+        }
     }
 
     // A confirmed trash needs no handling here: the MediaStore observer emits
     // the new timeline and the detail view moves on to the neighbour.
     private val confirmTrash = registerForActivityResult(StartIntentSenderForResult()) {}
 
-    /** The share downloading a server-only item's original, if one is. */
+    /** The share downloading server-only items' originals, if one is. */
     private var shareJob: Job? = null
 
-    private val detailActions = object : DetailActions {
-        override fun share(item: MediaItem) {
-            if (localUriOf(item) != null) {
-                startActivity(shareIntent(item))
-                return
-            }
-            // A server-only item's original is downloaded first, off the main
-            // thread; a share asked for meanwhile is ignored.
-            val app = application as PhotosApplication
-            shareJob = startShare(lifecycleScope, shareJob) {
-                try {
-                    startActivity(shareFile(item, app.immichClient, app.http, this@MainActivity))
-                } catch (_: IOException) {
-                    Toast.makeText(this@MainActivity, "Couldn't download the photo", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+    /** Downloaded to total while a share fetches server-only originals; null otherwise. */
+    private var shareProgress by mutableStateOf<Pair<Int, Int>?>(null)
 
-        override val trash: ((MediaItem) -> Unit)? = { item ->
-            confirmTrash.launch(IntentSenderRequest.Builder(trashRequest(contentResolver, item)).build())
+    /**
+     * Shares [items] in one sheet. Server-only originals are downloaded first, off the main thread,
+     * counted in [shareProgress]; a share asked for meanwhile is ignored.
+     */
+    private fun share(items: List<MediaItem>) {
+        val app = application as PhotosApplication
+        shareJob = startShare(lifecycleScope, shareJob) {
+            try {
+                shareFiles(items, app.immichClient, app.http, this@MainActivity) { done, total -> shareProgress = done to total }
+                    ?.let(::startActivity)
+            } catch (_: IOException) {
+                val failure = if (items.size == 1) "Couldn't download the photo" else "Couldn't download the photos"
+                Toast.makeText(this@MainActivity, failure, Toast.LENGTH_SHORT).show()
+            } finally {
+                shareProgress = null
+            }
         }
+    }
+
+    private val detailActions = object : DetailActions {
+        override fun share(item: MediaItem) = share(listOf(item))
+
+        override val trash: ((MediaItem) -> Unit)? = { item -> deletion.delete(setOf(item.id)) }
 
         override fun showOnMap(point: GeoPoint) {
             try {
@@ -501,4 +593,16 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
         )
     }
+}
+
+/** The Library: the camera roll merged with the server's timeline. Built from [application]'s objects, which outlive any activity. */
+private fun libraryRepository(application: PhotosApplication): LibraryRepository {
+    val resolver = application.contentResolver
+    return LibraryRepository(
+        MediaStoreRepository(resolver) { application.zone.value },
+        application.timelineRepository,
+        MediaStoreLocalFiles(resolver),
+        application.captureOffsets::offsetOf,
+        application.zone,
+    )
 }

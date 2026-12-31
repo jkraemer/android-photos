@@ -62,6 +62,7 @@ import net.jkraemer.photos.media.LocalMediaSources
 import net.jkraemer.photos.media.MediaSources
 import net.jkraemer.photos.media.TextRecognizer
 import net.jkraemer.photos.ui.detail.DetailActions
+import net.jkraemer.photos.ui.SelectionBars
 import net.jkraemer.photos.ui.fadesUnderControls
 import net.jkraemer.photos.ui.detail.DetailScreen
 import net.jkraemer.photos.ui.detail.InfoSource
@@ -80,8 +81,10 @@ private val CONTROLS_HEIGHT = 64.dp
  * One album: its cover with name and item count, then its [items] in the
  * timeline grid (all of it at [level], [anchor] as in the Library), and the
  * detail view over them while [openItemId] is set. Albums are the server's,
- * so the detail view offers no trash. The cover moves on through
- * [coverCandidates] every 2 s while the screen is shown and no photo is open.
+ * so the detail view offers no trash, and a selection ([selected], started by
+ * [onLongPress]) is shared but never deleted; back ends it before leaving the
+ * album. The cover moves on through [coverCandidates] every 2 s while the
+ * screen is shown and no photo is open.
  * Not [shown] while another section is, it neither handles back nor turns its cover.
  */
 @Composable
@@ -102,6 +105,11 @@ fun AlbumScreen(
     locationGranted: Boolean,
     coverCandidates: List<MediaId>,
     onBack: () -> Unit,
+    selected: Set<MediaId>?,
+    onLongPress: (MediaId) -> Unit,
+    onEndSelection: () -> Unit,
+    onShareSelection: () -> Unit,
+    shareProgress: Pair<Int, Int>?,
     shown: Boolean = true,
 ) {
     var cover by remember(album.id) { mutableStateOf<MediaId?>(album.coverAssetId?.let { MediaId.Remote(it) }) }
@@ -122,13 +130,25 @@ fun AlbumScreen(
     } }
 
     BackHandler(enabled = shown, onBack = onBack)
+    // Composed after the album's handler, so back ends a selection first.
+    BackHandler(enabled = shown && selected != null, onBack = onEndSelection)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // Shown before the items are known too, so the cover stays in place as they arrive.
         GridScreen(
             items.orEmpty(), level, labels, anchor, onAnchorChange, onLevelChange, onOpen,
-            controlsHeight = CONTROLS_HEIGHT, header = hero,
+            controlsHeight = CONTROLS_HEIGHT, selected = selected, onLongPress = onLongPress, header = hero,
         )
-        if (openItemId == null) {
+        if (selected != null) {
+            // The selection's close button takes the back button's place.
+            SelectionBars(
+                selected.size,
+                onEnd = onEndSelection,
+                onShare = onShareSelection,
+                onDelete = null,
+                deleteBlockedByStack = false,
+                shareProgress = shareProgress,
+            )
+        } else if (openItemId == null) {
             IconButton(
                 onClick = onBack,
                 modifier = Modifier

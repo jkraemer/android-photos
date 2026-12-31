@@ -7,6 +7,9 @@ import java.time.ZonedDateTime
 
 enum class MediaKind { IMAGE, VIDEO }
 
+/** The MIME type of a camera RAW's DNG, which the Library shows only through its cover JPEG. */
+const val DNG_MIME_TYPE = "image/dng"
+
 /** Identifies an item across sources: a MediaStore row on the phone, or an asset on the server. */
 sealed interface MediaId : Comparable<MediaId> {
     /** Stable text form: lazy-list keys, test tags, saved state. */
@@ -67,9 +70,9 @@ data class MediaItem(
     val facts: PhotoFacts? = null,
 )
 
-/** A phone file may be trashed unless the server is known to hold a copy of it. */
+/** Every Library item but a stack leader; stacks are the Immich app's to delete. */
 val MediaItem.canTrash: Boolean
-    get() = id is MediaId.Local && presence != Presence.PHONE_AND_SERVER
+    get() = stackCount == null
 
 /** The capture moment on the photo's own clock, or on [fallback]'s when its offset is unknown. */
 fun MediaItem.capturedAt(fallback: ZoneId): ZonedDateTime = takenAt.atZone(utcOffset ?: fallback)
@@ -77,6 +80,10 @@ fun MediaItem.capturedAt(fallback: ZoneId): ZonedDateTime = takenAt.atZone(utcOf
 /** The MediaStore row to read this item from, or null when only the server has it. */
 val MediaItem.mediaStoreId: Long?
     get() = (id as? MediaId.Local)?.mediaStoreId ?: localTwin
+
+/** The server's id for [this]: its own, or its server twin's; null for a photo only on the phone. */
+val MediaItem.serverAssetId: String?
+    get() = (id as? MediaId.Remote)?.assetId ?: twinAssetId
 
 /**
  * The moment an item was captured. Some videos and copied-in files have no

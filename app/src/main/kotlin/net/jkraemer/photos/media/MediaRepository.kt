@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -33,6 +34,9 @@ interface MediaRepository {
 
     /** Brings in what changed outside MediaStore (the server's timeline); MediaStore changes arrive by themselves. */
     suspend fun refresh() {}
+
+    /** The timeline as the server knows it now; null when the server could not be asked. */
+    suspend fun freshTimeline(): Timeline? = timeline().first()
 }
 
 /**

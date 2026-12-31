@@ -593,18 +593,23 @@ class DetailScreenTest {
         assertTrue(requested().toString(), "https://immich.areca.cx/api/assets/abc/thumbnail?size=preview" in requested())
     }
 
-    @Test fun `a backed-up phone photo has no delete button`() {
+    @Test fun `a twin offers Delete`() {
         items = hourly.map { it.copy(presence = Presence.PHONE_AND_SERVER) }
         open(10, recordingActions)
-        compose.onNodeWithContentDescription("Share").assertExists()
-        compose.onNodeWithContentDescription("Delete").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Delete").assertExists()
     }
 
-    @Test fun `trash disappears when the open photo becomes a twin`() {
+    @Test fun `a server-only item offers Delete`() {
+        items = listOf(remoteItem("abc", start).copy(presence = Presence.SERVER_ONLY))
+        openAlbum("abc", actions = recordingActions)
+        compose.onNodeWithContentDescription("Delete").assertExists()
+    }
+
+    @Test fun `trash disappears when the open photo becomes a stack`() {
         items = hourly.map { it.copy(presence = Presence.PHONE_ONLY) }
         open(10, recordingActions)
         compose.onNodeWithContentDescription("Delete").assertExists()
-        items = hourly.map { it.copy(presence = Presence.PHONE_AND_SERVER) }
+        items = hourly.map { it.copy(stackCount = 2) }
         compose.waitForIdle()
         showsItem(10)
         compose.onNodeWithContentDescription("Delete").assertDoesNotExist()

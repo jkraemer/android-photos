@@ -407,4 +407,37 @@ class ImmichClientTest {
         server.shutdown()
         assertEquals(ConnectionCheck.Unreachable, client.check(connection))
     }
+
+    @Test fun trashMovesTheAssetsToTheServersTrash() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(204))
+        client.trash(linkedSetOf("a1", "b2"))
+        val request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/api/assets", request.path)
+        assertEquals("test-key", request.getHeader("x-api-key"))
+        val body = JSONObject(request.body.readUtf8())
+        assertEquals(listOf("a1", "b2"), (0 until body.getJSONArray("ids").length()).map { body.getJSONArray("ids").getString(it) })
+        assertFalse(body.getBoolean("force"))
+    }
+
+    @Test fun trashRefusedForAKeyWithoutAssetDeleteThrowsAPermissionError() = runBlocking {
+        respond("""{"message":"Missing required permission: asset.delete"}""", 403)
+        try {
+            client.trash(setOf("a1"))
+            fail("expected ImmichPermissionException")
+        } catch (e: ImmichPermissionException) {
+            assertTrue(e.message!!.contains("403"))
+        }
+    }
+
+    @Test fun trashFailingOtherwiseThrows() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(500))
+        try {
+            client.trash(setOf("a1"))
+            fail("expected ImmichException")
+        } catch (e: ImmichException) {
+            assertFalse(e is ImmichPermissionException)
+            assertTrue(e.message!!.contains("500"))
+        }
+    }
 }

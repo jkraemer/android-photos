@@ -41,6 +41,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -84,27 +85,35 @@ class LibraryRepositoryTest {
         runCatching { server.shutdown() }
     }
 
-    /** The server holds "a", the phone's PXL_1.jpg, and "b", a photo only it has. */
+    /** Whether the phone's PXL_1.jpg is on the server yet; tests that back it up later start without it. */
+    @Volatile private var photo1BackedUp = true
+
+    /**
+     * The server holds "a", the phone's PXL_1.jpg, once [photo1BackedUp], and "b", a photo only it has.
+     * Its change search finds "a" too, as it would right after the upload.
+     */
     private fun answer(request: RecordedRequest): MockResponse {
         val path = request.path!!
         val date = "Thu, 29 Oct 2026 10:00:00 GMT"
+        val ids = if (photo1BackedUp) listOf("a", "b") else listOf("b")
+        val createdAt = mapOf("a" to "2026-10-15T13:14:22", "b" to "2026-10-16T08:00:00")
         return when {
             path.startsWith("/api/timeline/buckets?") -> MockResponse().setHeader("Date", date).setHeader("ETag", "\"o1\"")
-                .setBody(JSONArray().put(JSONObject().put("timeBucket", "2026-10-01").put("count", 2)).toString())
+                .setBody(JSONArray().put(JSONObject().put("timeBucket", "2026-10-01").put("count", ids.size)).toString())
             path.startsWith("/api/timeline/bucket?") -> MockResponse().setHeader("Date", date).setHeader("ETag", "\"m10\"")
                 .setBody(
                     JSONObject()
-                        .put("id", JSONArray(listOf("a", "b")))
-                        .put("fileCreatedAt", JSONArray(listOf("2026-10-15T13:14:22", "2026-10-16T08:00:00")))
-                        .put("isImage", JSONArray(listOf(true, true)))
-                        .put("duration", JSONArray(listOf(JSONObject.NULL, JSONObject.NULL)))
+                        .put("id", JSONArray(ids))
+                        .put("fileCreatedAt", JSONArray(ids.map(createdAt::getValue)))
+                        .put("isImage", JSONArray(ids.map { true }))
+                        .put("duration", JSONArray(ids.map { JSONObject.NULL }))
                         .toString(),
                 )
             path == "/api/stacks" -> MockResponse().setBody("[]")
             path == "/api/search/metadata" -> {
                 val filter = JSONObject(request.body.readUtf8()).getJSONObject("filter")
                 val asksForPhoto1 = filter.optJSONObject("originalFileName")?.optJSONArray("in")?.toString()?.contains("PXL_1.jpg") == true
-                val items = if (asksForPhoto1) {
+                val items = if (photo1BackedUp && (asksForPhoto1 || filter.has("updatedAt"))) {
                     """{"id":"a","originalFileName":"PXL_1.jpg","originalMimeType":"image/jpeg","fileCreatedAt":"2026-10-15T13:14:22Z",
                        "localDateTime":"2026-10-15T14:14:22Z","updatedAt":"2026-10-28T10:03:57.626Z","isTrashed":false,
                        "visibility":"timeline","exifInfo":{"fileSizeInByte":10}}"""
@@ -289,5 +298,24 @@ class LibraryRepositoryTest {
             val kiritimati = shownTimeline.first { it!!.zone == ZoneId.of("Pacific/Kiritimati") }!!
             assertEquals(listOf(MediaId.Local(1), MediaId.Local(2), MediaId.Remote("b")), kiritimati.items.map { it.id })
         }
+    }
+
+    @Test fun `a fresh timeline shows a photo backed up since the last refresh as a twin`() = runBlocking {
+        photo1BackedUp = false
+        val library = library()
+        library.refresh()
+        assertEquals(emptyList<String>(), timelines.timeline.value!!.hits.map { it.details.id })
+        photo1BackedUp = true
+
+        val photo = library.freshTimeline()!!.items.single { it.id == MediaId.Local(1) }
+
+        assertEquals(Presence.PHONE_AND_SERVER, photo.presence)
+        assertEquals("a", photo.twinAssetId)
+    }
+
+    @Test fun `a fresh timeline is null when the refresh fails`() = runBlocking {
+        server.shutdown()
+
+        assertNull(library().freshTimeline())
     }
 }

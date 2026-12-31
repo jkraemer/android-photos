@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import net.jkraemer.photos.core.MediaId
@@ -124,5 +125,21 @@ class PhotosViewModelTest {
         repository.running = CompletableDeferred()
         viewModel.refresh()
         assertEquals(2, repository.asked)
+    }
+
+    @Test fun `items gone from the timeline leave the selection`() {
+        val repository = FakeMediaRepository(items)
+        val viewModel = PhotosViewModel(repository)
+        viewModel.selection.start(MediaId.Local(1))
+        viewModel.selection.toggle(MediaId.Local(2))
+        repository.set(items.filter { it.id != MediaId.Local(2) })
+        assertEquals(setOf(MediaId.Local(1)), viewModel.selection.selected.value)
+    }
+
+    @Test fun `showing the months ends selecting`() {
+        val viewModel = PhotosViewModel(FakeMediaRepository(items))
+        viewModel.selection.start(MediaId.Local(1))
+        viewModel.showMonths(MediaId.Local(1))
+        assertNull(viewModel.selection.selected.value)
     }
 }
