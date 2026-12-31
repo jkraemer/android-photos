@@ -45,7 +45,7 @@ class ConnectionFormTest {
     @Test fun `explains where the key comes from`() {
         show(ConnectionCheck.Ok)
         compose.onNodeWithText(
-            "Create a key in Immich: Account settings → API keys. It needs album.read, asset.read, asset.view, asset.download and stack.read.",
+            "Create a key in Immich: Account settings → API keys. It needs album.read, asset.read, asset.view, asset.download and stack.read, and asset.delete to delete photos.",
         ).assertIsDisplayed()
     }
 
