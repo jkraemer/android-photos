@@ -65,8 +65,8 @@ class DeletionDialogTest {
 
     @Test fun `a failure shows its message and OK dismisses`() {
         var dismissed = 0
-        show(DeletionState.Failed("Couldn't reach the server. Nothing was deleted."), onDismiss = { dismissed++ })
-        compose.onNodeWithText("Couldn't reach the server. Nothing was deleted.").assertIsDisplayed()
+        show(DeletionState.Failed("The server couldn't be reached or answered with an error. Nothing was deleted."), onDismiss = { dismissed++ })
+        compose.onNodeWithText("The server couldn't be reached or answered with an error. Nothing was deleted.").assertIsDisplayed()
         compose.onNodeWithText("OK").performClick()
         assertEquals(1, dismissed)
     }

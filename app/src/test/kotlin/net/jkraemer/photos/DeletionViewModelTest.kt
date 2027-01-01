@@ -23,6 +23,7 @@ import net.jkraemer.photos.core.MediaKind
 import net.jkraemer.photos.core.PhoneFile
 import net.jkraemer.photos.core.Presence
 import net.jkraemer.photos.core.Timeline
+import net.jkraemer.photos.immich.ImmichException
 import net.jkraemer.photos.immich.ImmichPermissionException
 import net.jkraemer.photos.media.Companions
 import net.jkraemer.photos.media.MediaRepository
@@ -48,6 +49,12 @@ class DeletionViewModelTest {
 
     @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
     @After fun tearDown() = Dispatchers.resetMain()
+
+    private val notChecked =
+        DeletionState.Failed("The server couldn't be reached or answered with an error. Nothing was deleted.")
+    private val unconfirmed = DeletionState.Failed(
+        "The server didn't confirm the delete. Nothing was deleted on the phone; the server's copies may be in the Immich trash.",
+    )
 
     private fun viewModel(
         repository: MediaRepository,
@@ -148,7 +155,7 @@ class DeletionViewModelTest {
             listOf(
                 DeletionState.Idle,
                 DeletionState.Failed("Stacks are deleted in the Immich app"),
-                DeletionState.Failed("Couldn't reach the server. Nothing was deleted."),
+                notChecked,
             ),
             all.map { it.state.value },
         )
@@ -161,12 +168,25 @@ class DeletionViewModelTest {
         val deleted = deletedBy(viewModel)
 
         viewModel.delete(setOf(MediaId.Local(3)))
-        assertEquals(DeletionState.Failed("Couldn't reach the server. Nothing was deleted."), viewModel.state.value)
+        assertEquals(notChecked, viewModel.state.value)
         assertEquals(emptyList<Set<String>>(), trashed)
         assertEquals(emptyList<Set<PhoneFile>>(), deleted)
 
         viewModel.dismiss()
         assertEquals(DeletionState.Idle, viewModel.state.value)
+    }
+
+    @Test fun `a server that cannot name a RAW cover deletes nothing`() = runTest {
+        val viewModel = viewModel(
+            RefreshedRepository(fresh = { timeline(twin) }),
+            companions = { _, _ -> throw ImmichException("/api/assets/a: HTTP 400") },
+        )
+        val deleted = deletedBy(viewModel)
+
+        viewModel.delete(setOf(MediaId.Local(2)))
+        assertEquals(notChecked, viewModel.state.value)
+        assertEquals(emptyList<Set<String>>(), trashed)
+        assertEquals(emptyList<Set<PhoneFile>>(), deleted)
     }
 
     @Test fun `a key without asset delete deletes nothing on the phone`() = runTest {
@@ -190,7 +210,7 @@ class DeletionViewModelTest {
 
         viewModel.delete(setOf(MediaId.Local(2)))
         viewModel.confirm()
-        assertEquals(DeletionState.Failed("Couldn't reach the server. Nothing was deleted."), viewModel.state.value)
+        assertEquals(unconfirmed, viewModel.state.value)
         assertEquals(emptyList<Set<PhoneFile>>(), deleted)
     }
 
@@ -207,8 +227,7 @@ class DeletionViewModelTest {
         trashFailure = IllegalStateException("bug")
         atTrash.confirm()
 
-        val unreachable = DeletionState.Failed("Couldn't reach the server. Nothing was deleted.")
-        assertEquals(List(3) { unreachable }, listOf(atRefresh, atCompanions, atTrash).map { it.state.value })
+        assertEquals(listOf(notChecked, notChecked, unconfirmed), listOf(atRefresh, atCompanions, atTrash).map { it.state.value })
         assertEquals(List(3) { emptyList<Set<PhoneFile>>() }, deleted)
         assertEquals(
             listOf(
@@ -341,13 +360,12 @@ class DeletionViewModelTest {
     }
 
     @Test fun `a server switched or disconnected meanwhile deletes nothing`() = runTest {
-        val unreachable = DeletionState.Failed("Couldn't reach the server. Nothing was deleted.")
         val disconnectedWhileChecking = viewModel(
             RefreshedRepository(fresh = { connectedServer = null; timeline(item(2, t)) }),
         )
         val deletedWhileChecking = deletedBy(disconnectedWhileChecking)
         disconnectedWhileChecking.delete(setOf(MediaId.Local(2)))
-        assertEquals(unreachable, disconnectedWhileChecking.state.value)
+        assertEquals(notChecked, disconnectedWhileChecking.state.value)
         assertEquals(emptyList<Set<PhoneFile>>(), deletedWhileChecking)
 
         connectedServer = "https://photos.example"
@@ -356,13 +374,12 @@ class DeletionViewModelTest {
         switchedWhileConfirming.delete(setOf(MediaId.Local(2)))
         connectedServer = "https://other.example"
         switchedWhileConfirming.confirm()
-        assertEquals(unreachable, switchedWhileConfirming.state.value)
+        assertEquals(notChecked, switchedWhileConfirming.state.value)
         assertEquals(emptyList<Set<String>>(), trashed)
         assertEquals(emptyList<Set<PhoneFile>>(), deletedWhileConfirming)
     }
 
     @Test fun `a server connected or switched while companions are looked up deletes nothing`() = runTest {
-        val unreachable = DeletionState.Failed("Couldn't reach the server. Nothing was deleted.")
         connectedServer = null
         val connectedMeanwhile = viewModel(
             RefreshedRepository(fresh = { timeline(item(2, t)) }),
@@ -370,7 +387,7 @@ class DeletionViewModelTest {
         )
         val deletedWhenConnected = deletedBy(connectedMeanwhile)
         connectedMeanwhile.delete(setOf(MediaId.Local(2)))
-        assertEquals(unreachable, connectedMeanwhile.state.value)
+        assertEquals(notChecked, connectedMeanwhile.state.value)
         assertEquals(emptyList<Set<PhoneFile>>(), deletedWhenConnected)
 
         val switchedMeanwhile = viewModel(
@@ -379,7 +396,7 @@ class DeletionViewModelTest {
         )
         val deletedWhenSwitched = deletedBy(switchedMeanwhile)
         switchedMeanwhile.delete(setOf(MediaId.Local(2)))
-        assertEquals(unreachable, switchedMeanwhile.state.value)
+        assertEquals(notChecked, switchedMeanwhile.state.value)
         assertEquals(emptyList<Set<PhoneFile>>(), deletedWhenSwitched)
     }
 
