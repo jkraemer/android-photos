@@ -21,7 +21,11 @@ import net.jkraemer.photos.media.Companions
 import net.jkraemer.photos.media.MediaRepository
 
 private const val TAG = "DeletionViewModel"
-private const val UNREACHABLE = "Couldn't reach the server. Nothing was deleted."
+private const val NOT_CHECKED = "The server couldn't be reached or answered with an error. Nothing was deleted."
+
+/** The server may have taken a request whose answer was lost. */
+private const val UNCONFIRMED =
+    "The server didn't confirm the delete. Nothing was deleted on the phone; the server's copies may be in the Immich trash."
 private const val NO_PERMISSION = "The API key may not delete photos (it needs asset.delete). Nothing was deleted."
 private const val STACK_NOTE = "Stacks are deleted in the Immich app"
 
@@ -30,7 +34,7 @@ fun interface ServerTrash {
     suspend fun trash(assetIds: Set<String>)
 }
 
-/** Where a delete stands; [Failed] says why nothing was deleted. */
+/** Where a delete stands; [Failed] says why it stopped, with every phone file still in place. */
 sealed interface DeletionState {
     data object Idle : DeletionState
     data object Checking : DeletionState
@@ -129,17 +133,17 @@ class DeletionViewModel(
      */
     private suspend fun check(ids: Set<MediaId>, askedOf: String?): DeletionState {
         val fresh = orNull("Refresh before deleting") { repository.freshTimeline() }
-        if (fresh == null || server() != askedOf) return DeletionState.Failed(UNREACHABLE)
+        if (fresh == null || server() != askedOf) return DeletionState.Failed(NOT_CHECKED)
         val items = fresh.items.filter { it.id in ids }
         if (items.isEmpty()) return DeletionState.Idle
         val plan = deletionPlan(items)
         if (plan.hasStack) return DeletionState.Failed(STACK_NOTE)
         val withCompanions = orNull("Finding RAW companions") { companions.withRawCompanions(plan, items) }
-        if (withCompanions == null || server() != askedOf) return DeletionState.Failed(UNREACHABLE)
+        if (withCompanions == null || server() != askedOf) return DeletionState.Failed(NOT_CHECKED)
         return DeletionState.Confirming(withCompanions)
     }
 
-    /** Null when the server took [assetIds] (or there were none), else why nothing was deleted. */
+    /** Null when the server took [assetIds] (or there were none), else why the delete stops here. */
     private suspend fun trashOnServer(assetIds: Set<String>): String? {
         if (assetIds.isEmpty()) return null
         return try {
@@ -150,10 +154,10 @@ class DeletionViewModel(
         } catch (_: ImmichPermissionException) {
             NO_PERMISSION
         } catch (_: IOException) {
-            UNREACHABLE
+            UNCONFIRMED
         } catch (e: Exception) {
             Log.w(TAG, "Trashing on the server failed", e)
-            UNREACHABLE
+            UNCONFIRMED
         }
     }
 

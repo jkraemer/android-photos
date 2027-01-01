@@ -16,7 +16,7 @@ import net.jkraemer.photos.core.DeletionPlan
 
 /**
  * What a delete shows for its [state]: a spinner while the server is asked or the delete runs (neither
- * can be dismissed), the confirmation naming the trashes the photos go to, or why nothing was deleted.
+ * can be dismissed), the confirmation naming the trashes the photos go to, or why the delete stopped.
  */
 @Composable
 fun DeletionDialog(state: DeletionState, onConfirm: () -> Unit, onDismiss: () -> Unit) {
