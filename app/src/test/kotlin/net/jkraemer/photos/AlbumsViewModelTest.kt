@@ -1,13 +1,16 @@
 package net.jkraemer.photos
 
+import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -68,6 +71,8 @@ class AlbumsViewModelTest {
     }
 
     @After fun tearDown() {
+        // Loads still running resume on Main from IO threads, which must not happen while Main is reset.
+        runBlocking { viewModel.viewModelScope.coroutineContext.job.cancelAndJoin() }
         Dispatchers.resetMain()
         server.shutdown()
         otherServers.forEach { it.shutdown() }
