@@ -4,6 +4,8 @@ User-visible changes, in the spirit of [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
 ### Added
 
 - Selecting photos: a long press on a photo in the Library or an album starts
